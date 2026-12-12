@@ -98,6 +98,20 @@ Constructors enforce invariants and return `ModelError` on violation:
 - Today's daily forecast and upcoming hourly entries (starting with the current hour) use the current time converted with the snapshot's UTC offset. With an unknown clock, the retrieval time is used instead.
 - The UTC offset captured at fetch time applies to the whole forecast; DST transitions within the forecast period are not applied.
 
+### Application State
+
+`app::App` is an event-driven state machine with no side effects. The caller passes each `Event` with the monotonic `Uptime` and performs the returned `Command`s in order.
+
+- Events: `Started { cached }`, `NetworkUp`, `NetworkDown`, `ClockSynced(Timestamp)`, `FetchSucceeded(ForecastSnapshot)`, `FetchFailed(Network | InvalidResponse)`, `ButtonPressed`, `Tick`.
+- Commands: `Render(Screen)`, `StartFetch`, `PersistForecast(RetrievedForecast)`, `ScheduleRefresh { at }`.
+- Startup renders the daily screen immediately, with or without a cached forecast; the first fetch is due at once.
+- Wall-clock time is derived from the last `ClockSynced` plus elapsed uptime; the retrieval time of a fetched forecast comes from it.
+- A fetch starts only when due, the network is up, the clock is synced, and no fetch is in flight. Results with no fetch in flight are ignored.
+- Success replaces, persists, and renders the forecast; next fetch after `REFRESH_INTERVAL_SECONDS` (30 min).
+- Failure (network or invalid response) keeps the last valid forecast; retry after 30 s, doubling per consecutive failure, capped at 15 min (`retry_delay_seconds`). Success resets the backoff.
+- `ButtonPressed` cycles daily → hourly → weekly and renders.
+- Any event re-renders when the freshness or the forecast's local hour changes, so labels and hourly entries stay current.
+
 ### Presentation
 
 `display` draws screens onto any `embedded-graphics` `DrawTarget<Color = Rgb565>`; it never touches the display driver or ESP-IDF.
