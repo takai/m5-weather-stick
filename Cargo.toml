@@ -26,6 +26,7 @@ opt-level = "z"
 
 [dependencies]
 anyhow = "1"
+embedded-graphics = "0.8"
 
 # ESP-IDF crates are only pulled in for the device target so host builds and
 # tests do not need the ESP-IDF toolchain.
