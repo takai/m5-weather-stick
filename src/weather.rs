@@ -2,3 +2,4 @@
 //! responses into domain models. Platform-independent.
 
 pub mod model;
+pub mod open_meteo;

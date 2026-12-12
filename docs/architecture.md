@@ -74,6 +74,16 @@ Constructors enforce invariants and return `ModelError` on violation:
 - Daily and hourly entries are strictly ascending (no duplicates).
 - Latitude is within ±90, longitude within ±180, UTC offset within ±18 h; timezone name is not blank.
 
+### Open-Meteo Parsing
+
+`weather::open_meteo` builds the request URL and converts the response into a `ForecastSnapshot`. Its serde types are private; only `forecast_url`, `parse_forecast`, `condition_from_wmo`, and `ParseError` are public.
+
+- Request: `forecast_days=7`, `forecast_hours=24`; daily `weather_code`, `temperature_2m_max`, `temperature_2m_min`, `precipitation_probability_max`; hourly `weather_code`, `temperature_2m`, `precipitation_probability`; timezone percent-encoded.
+- WMO codes: 0–1 clear, 2 partly cloudy, 3 cloudy, 45/48 fog, 51–57 drizzle, 61–67 and 80–82 rain, 71–77 and 85–86 snow, 95–99 thunderstorm; other codes in 0–99 are unknown.
+- Rejected (`ParseError`): invalid or truncated JSON, missing fields, wrong types, `{"error":true}` bodies, empty series, arrays whose length differs from `time`, `null` entries, weather codes outside 0–99, probabilities outside 0–100, temperatures outside −90–60 °C, malformed timestamps, and domain invariant violations.
+- A response is converted completely or not at all; no partial forecast is returned.
+- Fixtures live in `tests/fixtures/open_meteo/`; `scripts/record-open-meteo-fixtures.sh` re-records the valid ones.
+
 ## 5. Runtime and Data Flow
 
 1. Initialize the board and load local configuration and any cached forecast.
