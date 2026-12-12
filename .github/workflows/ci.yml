@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # espup and mise download releases from GitHub; authenticate to avoid rate limits.
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+
+jobs:
+  check:
+    name: Lint, test, and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: jdx/mise-action@v2
+
+      # Caches are saved only from main so pull requests do not evict them.
+      # Xtensa Rust toolchain, ldproxy, and the espup export file.
+      - name: Restore ESP Rust toolchain
+        id: toolchain-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.rustup/toolchains/esp
+            ~/.cargo/bin/ldproxy
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            ~/export-esp.sh
+          key: esp-toolchain-${{ runner.os }}-${{ hashFiles('mise.toml', 'scripts/setup-toolchain.sh') }}
+
+      # ESP-IDF checkout and its tools (esp_idf_tools_install_dir = "global").
+      - name: Restore ESP-IDF
+        id: espidf-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.espressif
+          key: esp-idf-${{ runner.os }}-${{ hashFiles('.cargo/config.toml', 'Cargo.lock') }}
+          restore-keys: esp-idf-${{ runner.os }}-
+
+      - name: Restore Cargo registry and build artifacts
+        id: cargo-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('mise.toml', 'rust-toolchain.toml', '.cargo/config.toml', 'Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ hashFiles('mise.toml', 'rust-toolchain.toml', '.cargo/config.toml', 'Cargo.lock') }}-
+            cargo-${{ runner.os }}-
+
+      - name: Install ESP Rust toolchain
+        run: mise run setup
+
+      - name: Lint
+        run: mise run lint
+
+      - name: Test
+        run: mise run test
+
+      - name: Build firmware
+        run: mise run build
+
+      - name: Save ESP Rust toolchain
+        if: github.ref == 'refs/heads/main' && steps.toolchain-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.rustup/toolchains/esp
+            ~/.cargo/bin/ldproxy
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            ~/export-esp.sh
+          key: ${{ steps.toolchain-cache.outputs.cache-primary-key }}
+
+      - name: Save ESP-IDF
+        if: github.ref == 'refs/heads/main' && steps.espidf-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.espressif
+          key: ${{ steps.espidf-cache.outputs.cache-primary-key }}
+
+      - name: Save Cargo registry and build artifacts
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}

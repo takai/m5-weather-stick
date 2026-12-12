@@ -10,6 +10,7 @@ A compact, always-on weather display for the M5StickS3 that provides essential w
   - ESP-IDF crates are declared under `[target.'cfg(target_os = "espidf")'.dependencies]`.
 - `tests/` — Host-side tests and fixtures.
 - `scripts/` — Helper scripts used by mise tasks and hk.
+- `.github/workflows/` — CI; runs `mise run lint`, `mise run test`, and `mise run build` on pushes to `main` and pull requests.
 - `docs/` — Project documentation. Keep relevant files up to date whenever system behavior changes.
 
 ## Commands
