@@ -125,6 +125,28 @@ Constructors enforce invariants and return `ModelError` on violation:
 - Temperatures are rounded to whole degrees and clamped to −999…999 on the daily screen and −99…99 on the hourly and weekly screens, so any value fits in its region.
 - Each screen's `layout` module defines disjoint on-screen regions; host tests render into a framebuffer and assert nothing is drawn off screen or outside those regions.
 
+### Network
+
+`network::worker::spawn` starts Wi-Fi and SNTP and runs a dedicated `network` thread that owns them and the HTTPS client. The application talks to it through `NetworkHandle`, whose methods never block indefinitely:
+
+- `submit(NetworkRequest::Get { url })`: queues at most one request; returns `SubmitError::Busy` if one is pending.
+- `try_event` / `event_timeout`: `Connected`, `Disconnected { retry_in }`, `TimeSynchronized`, `Response { url, result }`.
+- `is_time_synchronized`: set by the SNTP callback on the first successful sync after boot.
+
+Bounds:
+
+- Wi-Fi: 15 s to associate, 15 s to obtain an IP address. The link is checked every 1 s; on loss the worker reconnects.
+- HTTPS (`network::http::get`): `https://` only; certificate verified against the ESP-IDF certificate bundle, hostname checked; 10 s per connect/read; 30 s for the whole request; body capped at 32 KiB.
+- While offline, requests fail immediately with an error response.
+
+Backoff (`network::backoff`, platform-independent, host-tested):
+
+- `BackoffPolicy::delay(n)`: zero for no failures, otherwise `initial × 2^(n−1)` capped at `max`; saturates instead of overflowing.
+- `Backoff` counts consecutive failures; `record_success` resets to the initial delay.
+- Wi-Fi reconnection uses 2 s doubling up to 5 min.
+
+Until stored configuration lands (REC-17, REC-18), `main` reads development credentials from the build-time variables `WEATHER_STICK_WIFI_SSID` and `WEATHER_STICK_WIFI_PASSWORD` (networking is disabled if unset) and fetches one St. John's forecast on every connection as a smoke check. Credentials are compiled into the image; never log them, and do not distribute such builds.
+
 ## 5. Runtime and Data Flow
 
 1. Initialize the board and load local configuration and any cached forecast.
@@ -209,7 +231,7 @@ Expose consistent `mise run build`, `mise run flash`, `mise run monitor`, `mise 
 A single package with a library and a binary, split by `cfg` gating rather than separate crates:
 
 - `src/lib.rs` (`weather_stick`) holds all modules. `app`, `config`, `weather`, `display`, and `storage` are platform-independent and compile on every target.
-- `board`, `network`, and `storage::nvs` compile only for `target_os = "espidf"`.
+- `board` and `storage::nvs` compile only for `target_os = "espidf"`. `network` compiles everywhere; on the host it contains only `backoff`, while `wifi`, `http`, and `worker` are ESP-IDF only.
 - `esp-idf-svc` and `esp-idf-hal` are target-specific dependencies, so host builds never compile ESP-IDF.
 - `build.rs` emits ESP-IDF link settings only for the device target.
 - `src/main.rs` is the firmware entry point; on the host it exits with an error.

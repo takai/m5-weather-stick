@@ -2,16 +2,16 @@
 //!
 //! Platform-independent modules (`app`, `config`, `weather`, `display`,
 //! `storage`) compile on every target so they can be tested on the host.
-//! Modules that talk to ESP-IDF (`board`, `network`, `storage::nvs`) are
-//! compiled only for `target_os = "espidf"`.
+//! `board` and `storage::nvs` are compiled only for `target_os = "espidf"`;
+//! `network` compiles everywhere but gates its ESP-IDF submodules, leaving
+//! `network::backoff` host-testable.
 
 pub mod app;
 pub mod config;
 pub mod display;
+pub mod network;
 pub mod storage;
 pub mod weather;
 
 #[cfg(target_os = "espidf")]
 pub mod board;
-#[cfg(target_os = "espidf")]
-pub mod network;
