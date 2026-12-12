@@ -58,6 +58,22 @@ The device retrieves forecasts directly from the weather provider. All applicati
 
 Keep domain models and presentation decisions independent of ESP-IDF and provider-specific JSON structures. Avoid unnecessary abstractions or dependencies.
 
+### Forecast Domain Model
+
+`weather::model` defines the forecast types the rest of the firmware uses:
+
+- `ForecastSnapshot`: `Location`, `Timezone` (IANA name and UTC offset), hourly entries, and a `WeeklyForecast`.
+- `WeeklyForecast`: `DailyForecast`s (date, condition, high, low, precipitation probability).
+- `HourlyForecast`: local time, condition, temperature, precipitation probability.
+- `WeatherCondition`: clear, partly cloudy, cloudy, fog, drizzle, rain, snow, thunderstorm, unknown.
+
+Constructors enforce invariants and return `ModelError` on violation:
+
+- Probability is 0–100; temperatures are finite °C; high is not below low.
+- Dates and times are valid calendar values in the location's timezone.
+- Daily and hourly entries are strictly ascending (no duplicates).
+- Latitude is within ±90, longitude within ±180, UTC offset within ±18 h; timezone name is not blank.
+
 ## 5. Runtime and Data Flow
 
 1. Initialize the board and load local configuration and any cached forecast.
