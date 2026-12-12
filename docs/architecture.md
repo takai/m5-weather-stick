@@ -84,6 +84,20 @@ Constructors enforce invariants and return `ModelError` on violation:
 - A response is converted completely or not at all; no partial forecast is returned.
 - Fixtures live in `tests/fixtures/open_meteo/`; `scripts/record-open-meteo-fixtures.sh` re-records the valid ones.
 
+### Forecast Freshness
+
+`weather::freshness` classifies a forecast and selects what to show. Functions take the current time as `Option<Timestamp>`; `None` means the clock is not yet synchronized.
+
+- `RetrievedForecast` holds a `ForecastSnapshot`, its successful retrieval time, and its validity end, tracked separately.
+- Validity ends at the local midnight after the last daily entry; without daily entries, one hour after the last hourly entry; for an empty snapshot or an end outside the supported range (1970–9999 UTC), at retrieval.
+- `Freshness`:
+  - `Unavailable`: no forecast, or current time is at or past the validity end.
+  - `Outdated`: retrieved more than `CURRENT_MAX_AGE_SECONDS` (3 h) ago.
+  - `Current`: otherwise, including a clock behind the retrieval time.
+  - `Unknown`: a cached forecast exists but the clock is unknown.
+- Today's daily forecast and upcoming hourly entries (starting with the current hour) use the current time converted with the snapshot's UTC offset. With an unknown clock, the retrieval time is used instead.
+- The UTC offset captured at fetch time applies to the whole forecast; DST transitions within the forecast period are not applied.
+
 ## 5. Runtime and Data Flow
 
 1. Initialize the board and load local configuration and any cached forecast.
