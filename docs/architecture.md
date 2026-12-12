@@ -120,6 +120,19 @@ Constructors enforce invariants and return `ModelError` on violation:
 - Daily screen (`display::daily::draw_daily`): condition icon and label on the left; high (▲), low (▼), and precipitation probability (drop) on the right in 2× magnified 9×15 bold text.
 - Temperatures are rounded to whole degrees and clamped to −999…999, so any value fits in its row.
 - `display::daily::layout` defines disjoint on-screen regions; host tests render into a framebuffer and assert nothing is drawn off screen or outside those regions.
+- Test pattern (`display::test_pattern::draw_test_pattern`) for hardware checks: 1-px white frame (panel offset), red/green/blue/yellow markers at top-left/top-right/bottom-left/bottom-right (rotation, mirroring), red-green-blue-cyan-yellow-white bars (color order, inversion), and a text label.
+
+### Board
+
+`board::Board::take()` owns the M5StickS3 peripherals and exposes `display`, `backlight`, and `buttons`; nothing else touches pins or drivers.
+
+- Display: ST7789 via `mipidsi` on SPI2 at 40 MHz (MOSI G39, SCLK G40, CS G41, DC G45, RST G21). Native panel 135×240 at offset (52, 40), colors inverted, RGB order, rotated 90° to 240×135. `board::Display` is a `DrawTarget<Color = Rgb565>`.
+- Backlight: LEDC PWM on G38, 5 kHz, 13-bit. Starts off so the uninitialized frame memory is never shown; draw first, then `Backlight::set`.
+- Brightness (`board::backlight::Brightness`): 0–100 %, 0 = off, clamped above 100. Duty = `max * (p² + p) / 10100`: roughly quadratic (perceived brightness), exact at 0 and 100, at least 1 for any non-zero percentage.
+- Buttons: A on G11, B on G12, active low with internal pull-ups. `Buttons::poll()` must be called at least every 10 ms.
+- Debouncing (`board::button::Debouncer`): a level change is accepted after being stable for 20 ms. Each press produces exactly one event: `LongPress` once held 1 s (reported while held), otherwise `ShortPress` on release. A button held at boot produces no event for that press.
+- Power: USB-powered, always on. ESP-IDF power management and tickless idle stay disabled (`sdkconfig.defaults`); the PMIC is left at its defaults.
+- Until the application is wired up, `main` shows the test pattern, logs every button event, and cycles brightness 100 → 50 → 10 → 0 % with a short press of A.
 
 ## 5. Runtime and Data Flow
 
@@ -183,7 +196,7 @@ Expose consistent `mise run build`, `mise run flash`, `mise run monitor`, `mise 
 A single package with a library and a binary, split by `cfg` gating rather than separate crates:
 
 - `src/lib.rs` (`weather_stick`) holds all modules. `app`, `weather`, and `display` are platform-independent and compile on every target.
-- `board`, `network`, and `storage` compile only for `target_os = "espidf"`.
+- `network` and `storage` compile only for `target_os = "espidf"`. `board` keeps host-testable logic (`board::button`, `board::backlight`) on every target and gates its drivers (`board::m5sticks3`).
 - `esp-idf-svc` and `esp-idf-hal` are target-specific dependencies, so host builds never compile ESP-IDF.
 - `build.rs` emits ESP-IDF link settings only for the device target.
 - `src/main.rs` is the firmware entry point; on the host it exits with an error.
