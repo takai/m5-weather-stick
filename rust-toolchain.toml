@@ -1,0 +1,4 @@
+# Xtensa Rust toolchain installed by espup (`mise run setup`).
+# The pinned version is ESP_RUST_TOOLCHAIN_VERSION in mise.toml.
+[toolchain]
+channel = "esp"

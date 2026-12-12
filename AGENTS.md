@@ -4,12 +4,17 @@ A compact, always-on weather display for the M5StickS3 that provides essential w
 
 ## Repository Layout
 
-- `src/` — Firmware written in Rust using ESP-IDF.
+- `src/` — Firmware written in Rust using ESP-IDF. One package with a library (`src/lib.rs`) and the firmware binary (`src/main.rs`).
+  - `app`, `weather`, `display` are platform-independent and must not use ESP-IDF crates; they compile and are tested on the host.
+  - `board`, `network`, `storage` are gated with `#[cfg(target_os = "espidf")]`.
+  - ESP-IDF crates are declared under `[target.'cfg(target_os = "espidf")'.dependencies]`.
 - `tests/` — Host-side tests and fixtures.
+- `scripts/` — Helper scripts used by mise tasks and hk.
 - `docs/` — Project documentation. Keep relevant files up to date whenever system behavior changes.
 
 ## Commands
 
+- `mise run setup` — Install the pinned Xtensa Rust toolchain via espup (run automatically by `build`, `test`, `lint`).
 - `mise run build` — Build the firmware.
 - `mise run test` — Run host-side tests without physical hardware.
 - `mise run lint` — Check formatting and run linters.
