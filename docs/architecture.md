@@ -69,6 +69,10 @@ Keep domain models and presentation decisions independent of ESP-IDF and provide
 
 Network operations must not block display updates or user interaction indefinitely. Begin with a simple event-driven application and a bounded network worker; introduce additional concurrency only when needed.
 
+### Configuration
+
+Users configure Wi-Fi, forecast location, brightness, and active hours through an on-device SoftAP setup page; buttons also cycle brightness, and an optional gitignored build-time file seeds defaults for development. Settings persist in NVS. See [ADR 0001](adr/0001-device-configuration.md).
+
 ## 6. Reliability and Security
 
 - Use HTTPS with certificate and hostname verification enabled.
@@ -91,7 +95,8 @@ weather-stick/
 ├── mise.toml
 ├── docs/
 │   ├── prd.md
-│   └── architecture.md
+│   ├── architecture.md
+│   └── adr/
 ├── src/
 │   ├── main.rs
 │   ├── app.rs
