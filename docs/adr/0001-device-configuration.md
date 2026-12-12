@@ -52,8 +52,8 @@ A serial console is not adopted: it duplicates the web page and adds a second in
 
 ## Follow-up work
 
-1. Configuration model, validation, and NVS persistence.
-2. Development-only build-time defaults from a gitignored `config.toml`.
-3. SoftAP setup mode and setup screen.
-4. Setup web page: form, validation errors, save, reboot.
-5. Brightness button cycling and active-hours scheduling.
+1. REC-17: Configuration model, validation, and NVS persistence.
+2. REC-18: Development-only build-time defaults from a gitignored `config.toml`.
+3. REC-19: SoftAP setup mode and setup screen.
+4. REC-20: Setup web page: form, validation errors, save, reboot.
+5. REC-21: Brightness button cycling and active-hours scheduling.
