@@ -98,6 +98,15 @@ Constructors enforce invariants and return `ModelError` on violation:
 - Today's daily forecast and upcoming hourly entries (starting with the current hour) use the current time converted with the snapshot's UTC offset. With an unknown clock, the retrieval time is used instead.
 - The UTC offset captured at fetch time applies to the whole forecast; DST transitions within the forecast period are not applied.
 
+### Presentation
+
+`display` draws screens onto any `embedded-graphics` `DrawTarget<Color = Rgb565>`; it never touches the display driver or ESP-IDF.
+
+- Screen: 240×135, landscape (`display::SCREEN_SIZE`); each screen clears to `display::BACKGROUND` first.
+- Daily screen (`display::daily::draw_daily`): condition icon and label on the left; high (▲), low (▼), and precipitation probability (drop) on the right in 2× magnified 9×15 bold text.
+- Temperatures are rounded to whole degrees and clamped to −999…999, so any value fits in its row.
+- `display::daily::layout` defines disjoint on-screen regions; host tests render into a framebuffer and assert nothing is drawn off screen or outside those regions.
+
 ## 5. Runtime and Data Flow
 
 1. Initialize the board and load local configuration and any cached forecast.
