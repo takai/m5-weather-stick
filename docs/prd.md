@@ -1,4 +1,4 @@
-# Weather Stick — Product Requirements Documen
+# Weather Stick — Product Requirements Document
 
 ## 1. Product Overview
 
