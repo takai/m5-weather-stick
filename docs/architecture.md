@@ -1,0 +1,121 @@
+# Weather Stick — Architecture
+
+## 1. Architectural Goals
+
+- Run autonomously on the M5StickS3.
+- Require no dedicated backend or companion application.
+- Keep hardware-specific code separate from application logic.
+- Remain useful during temporary network failures.
+- Support reproducible builds and host-side testing.
+
+## 2. Technology Stack
+
+| Component | Technology |
+| --- | --- |
+| Hardware | M5StickS3 (ESP32-S3) |
+| Language | Rust |
+| Runtime | ESP-IDF with Rust standard library |
+| Hardware access | `esp-idf-hal` |
+| Network and system services | `esp-idf-svc` |
+| Display driver | `mipidsi` (ST7789) |
+| Graphics | `embedded-graphics` |
+| Serialization | `serde`, `serde_json` |
+| Error handling | `anyhow` |
+| Weather provider | Open-Meteo API |
+| Time synchronization | SNTP |
+| Build and flashing | Cargo, espup, espflash |
+| Task runner | mise |
+
+Use ESP-IDF rather than a bare-metal `no_std` runtime to simplify networking, TLS, storage, and system services. Pin compatible dependency and toolchain versions.
+
+## 3. System Architecture
+
+```mermaid
+flowchart LR
+    Weather[Open-Meteo API] -->|HTTPS| Network
+    Time[SNTP service] --> Network
+    subgraph Device[M5StickS3]
+        Network[Network services] --> App[Application]
+        App --> Store[Persistent storage]
+        Store --> App
+        App --> UI[Presentation]
+        UI --> Board[Board abstraction]
+        Board --> LCD[Display]
+        Board -->|Button events| App
+    end
+```
+
+The device retrieves forecasts directly from the weather provider. All application state, configuration, and presentation are managed locally.
+
+## 4. Component Boundaries
+
+- **Application:** Owns forecast state, refresh scheduling, screen selection, and recovery behavior.
+- **Weather:** Retrieves and validates forecasts, converting provider-specific responses into domain models.
+- **Presentation:** Transforms application state into display output, independently of networking and persistence.
+- **Board:** Encapsulates display initialization, GPIO, buttons, backlight, and board-specific power management.
+- **Network:** Manages Wi-Fi connectivity, HTTPS, and time synchronization.
+- **Storage:** Persists configuration and the last valid forecast using ESP-IDF storage facilities.
+
+Keep domain models and presentation decisions independent of ESP-IDF and provider-specific JSON structures. Avoid unnecessary abstractions or dependencies.
+
+## 5. Runtime and Data Flow
+
+1. Initialize the board and load local configuration and any cached forecast.
+2. Render the cached forecast immediately, indicating its age or unknown freshness.
+3. Connect to Wi-Fi and synchronize the system clock.
+4. Retrieve daily and hourly forecasts over HTTPS.
+5. Validate the response, update application state, and persist the valid forecast.
+6. Refresh the display and continue periodic updates and button handling.
+
+Network operations must not block display updates or user interaction indefinitely. Begin with a simple event-driven application and a bounded network worker; introduce additional concurrency only when needed.
+
+## 6. Reliability and Security
+
+- Use HTTPS with certificate and hostname verification enabled.
+- Apply bounded timeouts and exponential backoff to failed network operations.
+- Preserve the last valid forecast when a request fails or returns invalid data.
+- Track successful retrieval time and forecast validity separately.
+- Respect the configured forecast location and timezone; distinguish stale forecasts from current ones.
+- Store Wi-Fi credentials locally and never commit them to source control or expose them in logs.
+- Avoid unnecessary flash writes; persist only changed configuration and successful forecast updates.
+- Suspend or dim the display during configured inactive hours while preserving autonomous recovery.
+
+## 7. Repository Structure
+
+```text
+weather-stick/
+├── Cargo.toml
+├── Cargo.lock
+├── .cargo/config.toml
+├── sdkconfig.defaults
+├── mise.toml
+├── docs/
+│   ├── prd.md
+│   └── architecture.md
+├── src/
+│   ├── main.rs
+│   ├── app.rs
+│   ├── board.rs
+│   ├── weather.rs
+│   ├── display.rs
+│   ├── network.rs
+│   └── storage.rs
+└── tests/
+```
+
+Expose consistent `mise run build`, `mise run flash`, `mise run monitor`, and `mise run test` tasks.
+
+## 8. Testing Strategy
+
+- Test forecast parsing, validation, freshness, timezone handling, and application state transitions on the host using recorded fixtures.
+- Test presentation with an in-memory drawing target where practical.
+- Run integration tests for network failure, invalid responses, and cached forecast recovery.
+- Validate board initialization, display orientation, backlight, buttons, persistence, and reconnection on physical hardware.
+- Run formatting, linting, host tests, and firmware build checks in CI.
+
+## 9. Scope and Constraints
+
+- Target the M5StickS3 exclusively for the initial release.
+- Optimize for USB-powered, always-on operation before battery optimization.
+- Avoid a dedicated backend, database server, or mobile application.
+- Treat board-specific display initialization and power management as hardware integration work requiring physical-device verification.
