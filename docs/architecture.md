@@ -136,6 +136,27 @@ Network operations must not block display updates or user interaction indefinite
 
 Users configure Wi-Fi, forecast location, brightness, and active hours through an on-device SoftAP setup page; buttons also cycle brightness, and an optional gitignored build-time file seeds defaults for development. Settings persist in NVS. See [ADR 0001](adr/0001-device-configuration.md).
 
+`config::Config` holds the validated settings; each field type rejects invalid input with `ConfigError`, which never contains the rejected value:
+
+- `WifiCredentials`: SSID 1–32 bytes; password empty (open network), 8–63 printable ASCII characters, or 64 hex digits.
+- `Location` (from `weather::model`): latitude ±90, longitude ±180.
+- `TimezoneName`: IANA syntax only (`/`-separated parts of ASCII letters, digits, `_`, `-`, `+`; at most 64 bytes); the weather provider decides whether the zone exists.
+- `Brightness`: level 1–5.
+- `ActiveHours`: start and end hour 0–23, half-open `[start, end)`, may wrap past midnight; equal bounds mean always active.
+
+`Debug` output of `WifiCredentials` and `Config` shows the password as `<redacted>`.
+
+### Persistence
+
+`storage::Storage` loads and saves the configuration and the last valid forecast on top of a `KeyValueStore` (byte blobs by key). The logic is host-tested with `storage::MemoryStore`; `storage::nvs::NvsStore` stores blobs in NVS namespace `weather_stick` (device only).
+
+- Keys: `config`, `forecast`.
+- Encoding: JSON envelope `{"version": 1, "data": ...}` (`storage::FORMAT_VERSION`). The forecast stores its retrieval time; validity is recomputed on load.
+- Data that is not valid JSON, has another format version, or violates a domain invariant loads as `None`; only backend failures are errors. The next save overwrites it. Bump `FORMAT_VERSION` on any incompatible encoding change.
+- Saves compare with the stored bytes and write only on change; they return whether a write happened. A newly fetched forecast always differs (new retrieval time), so each successful fetch writes once (~3 KB).
+- `load_forecast` does not check the cached forecast against the current configuration; callers compare its location and timezone after a configuration change.
+- The Wi-Fi password is stored in plaintext in NVS (flash encryption is not enabled).
+
 ## 6. Reliability and Security
 
 - Use HTTPS with certificate and hostname verification enabled.
@@ -168,6 +189,7 @@ weather-stick/
 │   ├── lib.rs
 │   ├── main.rs
 │   ├── app.rs
+│   ├── config.rs
 │   ├── board.rs
 │   ├── weather.rs
 │   ├── display.rs
@@ -182,8 +204,8 @@ Expose consistent `mise run build`, `mise run flash`, `mise run monitor`, `mise 
 
 A single package with a library and a binary, split by `cfg` gating rather than separate crates:
 
-- `src/lib.rs` (`weather_stick`) holds all modules. `app`, `weather`, and `display` are platform-independent and compile on every target.
-- `board`, `network`, and `storage` compile only for `target_os = "espidf"`.
+- `src/lib.rs` (`weather_stick`) holds all modules. `app`, `config`, `weather`, `display`, and `storage` are platform-independent and compile on every target.
+- `board`, `network`, and `storage::nvs` compile only for `target_os = "espidf"`.
 - `esp-idf-svc` and `esp-idf-hal` are target-specific dependencies, so host builds never compile ESP-IDF.
 - `build.rs` emits ESP-IDF link settings only for the device target.
 - `src/main.rs` is the firmware entry point; on the host it exits with an error.
