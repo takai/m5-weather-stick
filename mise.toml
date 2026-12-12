@@ -1,3 +1,37 @@
 [tools]
 hk = "2.16.0"
 pkl = "0.33.1"
+"github:esp-rs/espup" = "0.15.1"
+"github:esp-rs/espflash" = "4.0.1"
+"cargo:ldproxy" = "0.3.4"
+
+[env]
+ESP_RUST_TOOLCHAIN_VERSION = "1.88.0.0"
+
+[tasks.setup]
+description = "Install the pinned Xtensa Rust toolchain"
+run = "bash scripts/setup-toolchain.sh"
+
+[tasks.build]
+description = "Build the firmware image for the ESP32-S3"
+depends = ["setup"]
+run = "bash scripts/esp-env.sh cargo build --release"
+
+[tasks.test]
+description = "Run host-side tests (no hardware required)"
+depends = ["setup"]
+run = 'cargo test --target "$(rustc -vV | sed -n "s/^host: //p")"'
+
+[tasks.lint]
+description = "Check formatting and run linters (cargo fmt --check, clippy)"
+depends = ["setup"]
+run = "hk check --all"
+
+[tasks.flash]
+description = "Flash the firmware to the device"
+depends = ["build"]
+run = "espflash flash target/xtensa-esp32s3-espidf/release/weather-stick"
+
+[tasks.monitor]
+description = "Monitor device serial output"
+run = "espflash monitor"

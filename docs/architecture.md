@@ -86,13 +86,18 @@ Network operations must not block display updates or user interaction indefinite
 weather-stick/
 ├── Cargo.toml
 ├── Cargo.lock
+├── build.rs
+├── rust-toolchain.toml
 ├── .cargo/config.toml
 ├── sdkconfig.defaults
 ├── mise.toml
+├── hk.pkl
 ├── docs/
 │   ├── prd.md
 │   └── architecture.md
+├── scripts/
 ├── src/
+│   ├── lib.rs
 │   ├── main.rs
 │   ├── app.rs
 │   ├── board.rs
@@ -103,7 +108,26 @@ weather-stick/
 └── tests/
 ```
 
-Expose consistent `mise run build`, `mise run flash`, `mise run monitor`, and `mise run test` tasks.
+Expose consistent `mise run build`, `mise run flash`, `mise run monitor`, `mise run test`, and `mise run lint` tasks.
+
+### Crate Layout
+
+A single package with a library and a binary, split by `cfg` gating rather than separate crates:
+
+- `src/lib.rs` (`weather_stick`) holds all modules. `app`, `weather`, and `display` are platform-independent and compile on every target.
+- `board`, `network`, and `storage` compile only for `target_os = "espidf"`.
+- `esp-idf-svc` and `esp-idf-hal` are target-specific dependencies, so host builds never compile ESP-IDF.
+- `build.rs` emits ESP-IDF link settings only for the device target.
+- `src/main.rs` is the firmware entry point; on the host it exits with an error.
+- `.cargo/config.toml` defaults to `xtensa-esp32s3-espidf`. Host tests pass `--target <host triple>` explicitly (`mise run test`).
+
+Rationale: keeps the §7 file layout in one crate while letting host tests cover domain and presentation logic. Revisit with a workspace if the gating becomes noisy.
+
+### Toolchain
+
+- Rust: the Xtensa `esp` toolchain from espup, version pinned by `ESP_RUST_TOOLCHAIN_VERSION` in `mise.toml`; `rust-toolchain.toml` selects it.
+- espup, espflash, and ldproxy are pinned in `mise.toml` `[tools]`.
+- ESP-IDF version is pinned by `ESP_IDF_VERSION` in `.cargo/config.toml` and installed by `esp-idf-sys` into `~/.espressif` (shared across checkouts).
 
 ## 8. Testing Strategy
 
