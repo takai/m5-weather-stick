@@ -110,7 +110,8 @@ Constructors enforce invariants and return `ModelError` on violation:
 - Success replaces, persists, and renders the forecast; next fetch after `REFRESH_INTERVAL_SECONDS` (30 min).
 - Failure (network or invalid response) keeps the last valid forecast; retry after 30 s, doubling per consecutive failure, capped at 15 min (`retry_delay_seconds`). Success resets the backoff.
 - `ButtonPressed` cycles daily → hourly → weekly and renders.
-- Any event re-renders when the freshness or the forecast's local hour changes, so labels and hourly entries stay current.
+- Any event re-renders when the freshness or the forecast's local hour changes, so labels and hourly entries stay current. It also re-renders when an outdated forecast's age reaches a new whole hour, and when the unavailable reason changes while no forecast is shown.
+- `unavailable_reason()`, checked in order: `NoWifi` (network down), `NoTimeSync` (clock not synced), `FetchFailed` (at least one consecutive failure), `Fetching`.
 
 ### Presentation
 
@@ -120,6 +121,11 @@ Constructors enforce invariants and return `ModelError` on violation:
 - Daily screen (`display::daily::draw_daily`): condition icon and label on the left; high (▲), low (▼), and precipitation probability (drop) on the right in 2× magnified 9×15 bold text.
 - Temperatures are rounded to whole degrees and clamped to −999…999, so any value fits in its row.
 - `display::daily::layout` defines disjoint on-screen regions; host tests render into a framebuffer and assert nothing is drawn off screen or outside those regions.
+- Forecast status (`display::status`), shared by every forecast screen:
+  - `View::new(forecast, now)`: `Unavailable` without a forecast or past its validity; otherwise `Forecast` with an `Indicator` — `Outdated { age_seconds }`, `Unknown` (clock not synced), or none when current.
+  - `draw_indicator` draws a clock icon and the age ("45m ago", "3h ago" under two days, "2d ago", capped at 99 d) or "Age unknown" in `status::layout::INDICATOR` (bottom left). Screens keep that region free.
+  - `draw_unavailable` replaces the screen with a crossed-out cloud, "No forecast", and the reason: "No Wi-Fi", "Waiting for time sync", "Weather service error", or "Fetching forecast".
+  - `display::daily::draw_daily_screen(forecast, now, reason)` applies this to the daily screen; the hourly and weekly screens must follow the same pattern when they are added.
 
 ## 5. Runtime and Data Flow
 

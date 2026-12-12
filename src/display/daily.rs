@@ -20,7 +20,10 @@ use embedded_graphics::primitives::{
 };
 use embedded_graphics::text::{Alignment, Baseline, Text, TextStyleBuilder};
 
+use super::status::{draw_indicator, draw_unavailable, View};
 use super::{Magnified, BACKGROUND};
+use crate::app::UnavailableReason;
+use crate::weather::freshness::{RetrievedForecast, Timestamp};
 use crate::weather::model::{Celsius, DailyForecast, WeatherCondition};
 
 /// Screen regions. Each element is drawn entirely inside its region; regions
@@ -60,7 +63,37 @@ const STORM_CLOUD: Rgb565 = Rgb565::new(14, 29, 15);
 const FOG: Rgb565 = Rgb565::new(20, 41, 20);
 const SNOW: Rgb565 = Rgb565::WHITE;
 
-/// Clears `target` and draws the daily screen for `forecast`.
+/// Clears `target` and draws today's forecast at `now` with its freshness
+/// indicator, or the unavailable screen with `reason` when there is no valid
+/// forecast for today.
+pub fn draw_daily_screen<D>(
+    target: &mut D,
+    forecast: Option<&RetrievedForecast>,
+    now: Option<Timestamp>,
+    reason: UnavailableReason,
+) -> Result<(), D::Error>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
+    let View::Forecast {
+        forecast,
+        indicator,
+    } = View::new(forecast, now)
+    else {
+        return draw_unavailable(target, reason);
+    };
+    let Some(today) = forecast.today(now) else {
+        return draw_unavailable(target, reason);
+    };
+    draw_daily(target, today)?;
+    match indicator {
+        Some(indicator) => draw_indicator(target, indicator),
+        None => Ok(()),
+    }
+}
+
+/// Clears `target` and draws the daily screen for `forecast`, leaving
+/// [`super::status::layout::INDICATOR`] free.
 pub fn draw_daily<D>(target: &mut D, forecast: &DailyForecast) -> Result<(), D::Error>
 where
     D: DrawTarget<Color = Rgb565>,
@@ -297,7 +330,7 @@ where
 }
 
 /// Cloud spanning roughly x 11..54, y 14..48 relative to `origin`.
-fn cloud<D>(target: &mut D, origin: Point, color: Rgb565) -> Result<(), D::Error>
+pub(super) fn cloud<D>(target: &mut D, origin: Point, color: Rgb565) -> Result<(), D::Error>
 where
     D: DrawTarget<Color = Rgb565>,
 {

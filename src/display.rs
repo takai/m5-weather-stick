@@ -6,6 +6,7 @@
 //! in-memory framebuffers in host tests.
 
 pub mod daily;
+pub mod status;
 
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;

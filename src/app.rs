@@ -22,6 +22,8 @@ pub const RETRY_INITIAL_DELAY_SECONDS: u64 = 30;
 /// Upper bound for the retry delay.
 pub const RETRY_MAX_DELAY_SECONDS: u64 = 15 * 60;
 
+const SECONDS_PER_HOUR: i64 = 3600;
+
 // Retrying must never be slower than a regular refresh.
 const _: () = assert!(RETRY_MAX_DELAY_SECONDS <= REFRESH_INTERVAL_SECONDS);
 
@@ -73,6 +75,28 @@ pub enum FetchFailure {
     InvalidResponse,
 }
 
+/// Why no forecast can be shown, from the most basic missing prerequisite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UnavailableReason {
+    /// Wi-Fi is not connected.
+    NoWifi,
+    /// Connected, but the clock is not synchronized yet.
+    NoTimeSync,
+    /// The last fetch failed; retries continue until one succeeds.
+    FetchFailed,
+    /// No fetch has failed yet; the first one is pending or in progress.
+    Fetching,
+}
+
+impl UnavailableReason {
+    pub const ALL: [Self; 4] = [
+        Self::NoWifi,
+        Self::NoTimeSync,
+        Self::FetchFailed,
+        Self::Fetching,
+    ];
+}
+
 /// Input to the state machine.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
@@ -98,7 +122,8 @@ pub enum Event {
 /// Side effect the caller must perform.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
-    /// Draw this screen from [`App::forecast`] and [`App::freshness`].
+    /// Draw this screen from [`App::forecast`], [`App::wall_clock`], and
+    /// [`App::unavailable_reason`].
     Render(Screen),
     /// Fetch a forecast and report the result with
     /// [`Event::FetchSucceeded`] or [`Event::FetchFailed`].
@@ -127,6 +152,10 @@ struct RenderKey {
     freshness: Freshness,
     /// Local date and hour of the forecast's timezone, when known.
     local_hour: Option<(Date, u8)>,
+    /// Whole hours since retrieval, only while outdated (the age is shown).
+    outdated_age_hours: Option<i64>,
+    /// Only while unavailable (the reason is shown).
+    unavailable_reason: Option<UnavailableReason>,
 }
 
 /// Application state. See the module documentation.
@@ -167,6 +196,20 @@ impl App {
     /// Freshness of the current forecast at `now`.
     pub fn freshness(&self, now: Uptime) -> Freshness {
         Freshness::of(self.forecast.as_ref(), self.wall_clock(now))
+    }
+
+    /// Reason to show when [`App::freshness`] is
+    /// [`Freshness::Unavailable`].
+    pub fn unavailable_reason(&self) -> UnavailableReason {
+        if !self.network_up {
+            UnavailableReason::NoWifi
+        } else if self.clock.is_none() {
+            UnavailableReason::NoTimeSync
+        } else if self.consecutive_failures > 0 {
+            UnavailableReason::FetchFailed
+        } else {
+            UnavailableReason::Fetching
+        }
     }
 
     /// Applies `event` at `now` and returns the commands to perform, in
@@ -259,9 +302,19 @@ impl App {
                 let local = time.to_local(forecast.snapshot().timezone());
                 (local.date(), local.hour())
             });
+        let freshness = Freshness::of(self.forecast.as_ref(), wall_clock);
+        let outdated_age_hours = match (freshness, &self.forecast, wall_clock) {
+            (Freshness::Outdated, Some(forecast), Some(time)) => Some(
+                (time.unix_seconds() - forecast.retrieved_at().unix_seconds()) / SECONDS_PER_HOUR,
+            ),
+            _ => None,
+        };
         RenderKey {
-            freshness: Freshness::of(self.forecast.as_ref(), wall_clock),
+            freshness,
             local_hour,
+            outdated_age_hours,
+            unavailable_reason: (freshness == Freshness::Unavailable)
+                .then(|| self.unavailable_reason()),
         }
     }
 }

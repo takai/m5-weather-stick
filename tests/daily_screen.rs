@@ -1,78 +1,15 @@
 //! Host tests for the daily weather screen, rendered to an in-memory
 //! framebuffer.
 
-use std::convert::Infallible;
+mod common;
 
+use common::{assert_regions_on_screen_and_disjoint, Framebuffer};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use weather_stick::display::daily::{draw_daily, layout};
-use weather_stick::display::{BACKGROUND, SCREEN_SIZE};
+use weather_stick::display::SCREEN_SIZE;
 use weather_stick::weather::model::{Celsius, DailyForecast, Date, Probability, WeatherCondition};
-
-/// Screen-sized framebuffer that records draws outside the screen instead of
-/// discarding them.
-struct Framebuffer {
-    pixels: Vec<Rgb565>,
-    out_of_bounds: Vec<Point>,
-}
-
-impl Framebuffer {
-    fn new() -> Self {
-        // Magenta so a missing clear is detected.
-        Self {
-            pixels: vec![Rgb565::MAGENTA; (SCREEN_SIZE.width * SCREEN_SIZE.height) as usize],
-            out_of_bounds: Vec::new(),
-        }
-    }
-
-    fn pixel(&self, point: Point) -> Rgb565 {
-        self.pixels[(point.y as u32 * SCREEN_SIZE.width + point.x as u32) as usize]
-    }
-
-    fn points(&self) -> impl Iterator<Item = (Point, Rgb565)> + '_ {
-        Rectangle::new(Point::zero(), SCREEN_SIZE)
-            .points()
-            .map(|p| (p, self.pixel(p)))
-    }
-
-    fn drawn_points(&self) -> impl Iterator<Item = Point> + '_ {
-        self.points()
-            .filter(|(_, c)| *c != BACKGROUND)
-            .map(|(p, _)| p)
-    }
-
-    fn drawn_count_in(&self, area: &Rectangle) -> usize {
-        self.drawn_points().filter(|p| area.contains(*p)).count()
-    }
-}
-
-impl OriginDimensions for Framebuffer {
-    fn size(&self) -> Size {
-        SCREEN_SIZE
-    }
-}
-
-impl DrawTarget for Framebuffer {
-    type Color = Rgb565;
-    type Error = Infallible;
-
-    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
-    where
-        I: IntoIterator<Item = Pixel<Self::Color>>,
-    {
-        let screen = Rectangle::new(Point::zero(), SCREEN_SIZE);
-        for Pixel(point, color) in pixels {
-            if screen.contains(point) {
-                let index = (point.y as u32 * SCREEN_SIZE.width + point.x as u32) as usize;
-                self.pixels[index] = color;
-            } else {
-                self.out_of_bounds.push(point);
-            }
-        }
-        Ok(())
-    }
-}
 
 fn forecast(condition: WeatherCondition, high: f32, low: f32, pop: u8) -> DailyForecast {
     DailyForecast::new(
@@ -103,16 +40,7 @@ fn regions() -> [(&'static str, Rectangle); 5] {
 
 /// Asserts the screen invariants that must hold for any forecast.
 fn assert_fits(fb: &Framebuffer, case: &str) {
-    assert!(
-        fb.out_of_bounds.is_empty(),
-        "{case}: drew {} pixels off screen, first at {:?}",
-        fb.out_of_bounds.len(),
-        fb.out_of_bounds.first()
-    );
-    assert!(
-        fb.points().all(|(_, c)| c != Rgb565::MAGENTA),
-        "{case}: screen not fully cleared"
-    );
+    fb.assert_on_screen_and_cleared(case);
     if let Some(stray) = fb
         .drawn_points()
         .find(|p| !regions().iter().any(|(_, r)| r.contains(*p)))
@@ -139,22 +67,7 @@ fn ink_bounds(fb: &Framebuffer, area: &Rectangle) -> Rectangle {
 
 #[test]
 fn layout_regions_are_on_screen_and_disjoint() {
-    let screen = Rectangle::new(Point::zero(), SCREEN_SIZE);
-    let all = regions();
-    for (name, area) in all {
-        assert!(
-            screen.contains(area.top_left) && screen.contains(area.bottom_right().unwrap()),
-            "{name} is not on screen"
-        );
-    }
-    for (i, (a_name, a)) in all.iter().enumerate() {
-        for (b_name, b) in &all[i + 1..] {
-            assert!(
-                a.intersection(b).is_zero_sized(),
-                "{a_name} overlaps {b_name}"
-            );
-        }
-    }
+    assert_regions_on_screen_and_disjoint(&regions());
 }
 
 #[test]

@@ -2,7 +2,7 @@
 //! refresh scheduling, failure recovery, and screen selection.
 
 use weather_stick::app::{
-    retry_delay_seconds, App, Command, Event, FetchFailure, Screen, Uptime,
+    retry_delay_seconds, App, Command, Event, FetchFailure, Screen, UnavailableReason, Uptime,
     REFRESH_INTERVAL_SECONDS, RETRY_INITIAL_DELAY_SECONDS, RETRY_MAX_DELAY_SECONDS,
 };
 use weather_stick::weather::freshness::{Freshness, RetrievedForecast, Timestamp};
@@ -351,4 +351,75 @@ fn tick_rerenders_when_local_hour_or_freshness_changes() {
         vec![Command::Render(Screen::Daily)]
     );
     assert_eq!(app.freshness(up(2 * 3600 + 1)), Freshness::Outdated);
+}
+
+#[test]
+fn unavailable_reason_follows_connectivity_and_fetch_state() {
+    let mut app = App::new();
+    app.handle(Event::Started { cached: None }, up(0));
+    assert_eq!(app.unavailable_reason(), UnavailableReason::NoWifi);
+
+    app.handle(Event::NetworkUp, up(1));
+    assert_eq!(app.unavailable_reason(), UnavailableReason::NoTimeSync);
+
+    app.handle(Event::ClockSynced(ts(DEC_12_UTC)), up(2));
+    assert_eq!(app.unavailable_reason(), UnavailableReason::Fetching);
+
+    app.handle(Event::FetchFailed(FetchFailure::Network), up(3));
+    assert_eq!(app.unavailable_reason(), UnavailableReason::FetchFailed);
+
+    app.handle(Event::NetworkDown, up(4));
+    assert_eq!(app.unavailable_reason(), UnavailableReason::NoWifi);
+}
+
+#[test]
+fn unavailable_screen_rerenders_when_reason_changes() {
+    let mut app = App::new();
+    app.handle(Event::Started { cached: None }, up(0));
+
+    assert_eq!(
+        app.handle(Event::NetworkUp, up(1)),
+        vec![Command::Render(Screen::Daily)]
+    );
+    let commands = app.handle(Event::ClockSynced(ts(DEC_12_UTC)), up(2));
+    assert_eq!(
+        commands,
+        vec![Command::Render(Screen::Daily), Command::StartFetch]
+    );
+    assert_eq!(
+        app.handle(Event::FetchFailed(FetchFailure::Network), up(3)),
+        vec![
+            Command::Render(Screen::Daily),
+            Command::ScheduleRefresh {
+                at: up(3 + RETRY_INITIAL_DELAY_SECONDS),
+            },
+        ]
+    );
+    assert_eq!(app.handle(Event::Tick, up(4)), vec![]);
+}
+
+#[test]
+fn connectivity_changes_do_not_rerender_an_available_forecast() {
+    let (mut app, _) = online_app(Some(cached()));
+
+    assert_eq!(app.handle(Event::NetworkDown, up(1)), vec![]);
+}
+
+#[test]
+fn outdated_forecast_rerenders_when_its_age_reaches_a_new_hour() {
+    // Retrieved at 08:30 Tokyo, so age hours change at half past, apart from
+    // local hour changes.
+    let cache = RetrievedForecast::new(snapshot(10.0), ts(DEC_12_UTC - HOUR / 2));
+    let (mut app, _) = online_app(Some(cache));
+    app.handle(Event::FetchFailed(FetchFailure::Network), up(0));
+    let outdated_at = (5 * HOUR / 2 + 1) as u64;
+    app.handle(Event::Tick, up(outdated_at));
+    assert_eq!(app.freshness(up(outdated_at)), Freshness::Outdated);
+    app.handle(Event::Tick, up(3 * 3600));
+
+    let before = app.handle(Event::Tick, up(7 * 1800 - 1));
+    let at = app.handle(Event::Tick, up(7 * 1800));
+
+    assert!(!before.contains(&Command::Render(Screen::Daily)));
+    assert!(at.contains(&Command::Render(Screen::Daily)));
 }
