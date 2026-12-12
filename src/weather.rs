@@ -3,3 +3,4 @@
 
 pub mod freshness;
 pub mod model;
+pub mod open_meteo;
