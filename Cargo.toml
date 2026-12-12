@@ -34,7 +34,9 @@ esp-idf-svc = "0.51"
 esp-idf-hal = "0.45"
 
 [build-dependencies]
-embuild = "0.33"
+# `espidf` is required by build.rs; on the device it is also enabled through
+# esp-idf-sys, but host builds need it declared here.
+embuild = { version = "0.33", features = ["espidf"] }
 
 [package.metadata.esp-idf-sys]
 # Share the ESP-IDF checkout and tools across workspaces (~/.espressif).

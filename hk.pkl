@@ -16,7 +16,8 @@ local linters = new Mapping<String, Step> {
   ["cargo-clippy"] {
     glob = List("**/*.rs", "Cargo.toml", "Cargo.lock")
     exclusive = true
-    check = """
+    check =
+      """
       bash scripts/esp-env.sh cargo clippy --release -- -D warnings && \
       cargo clippy --all-targets --target "$(rustc -vV | sed -n 's/^host: //p')" -- -D warnings
       """

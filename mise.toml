@@ -2,11 +2,22 @@
 hk = "2.16.0"
 pkl = "0.33.1"
 "github:esp-rs/espup" = "0.15.1"
-"github:esp-rs/espflash" = "4.0.1"
-"cargo:ldproxy" = "0.3.4"
 
 [env]
 ESP_RUST_TOOLCHAIN_VERSION = "1.88.0.0"
+# Installed by `mise run setup` with the esp toolchain; a mise `cargo:` tool
+# would run before the toolchain pinned in rust-toolchain.toml exists.
+LDPROXY_VERSION = "0.3.4"
+
+# The release also ships cargo-espflash, which mise would pick by default.
+[tools."github:esp-rs/espflash"]
+version = "4.0.1"
+
+[tools."github:esp-rs/espflash".platforms]
+linux-x64 = { asset_pattern = "espflash-x86_64-unknown-linux-gnu.zip" }
+linux-arm64 = { asset_pattern = "espflash-aarch64-unknown-linux-gnu.zip" }
+macos-x64 = { asset_pattern = "espflash-x86_64-apple-darwin.zip" }
+macos-arm64 = { asset_pattern = "espflash-aarch64-apple-darwin.zip" }
 
 [tasks.setup]
 description = "Install the pinned Xtensa Rust toolchain"

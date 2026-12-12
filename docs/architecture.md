@@ -126,7 +126,8 @@ Rationale: keeps the §7 file layout in one crate while letting host tests cover
 ### Toolchain
 
 - Rust: the Xtensa `esp` toolchain from espup, version pinned by `ESP_RUST_TOOLCHAIN_VERSION` in `mise.toml`; `rust-toolchain.toml` selects it.
-- espup, espflash, and ldproxy are pinned in `mise.toml` `[tools]`.
+- espup and espflash are pinned in `mise.toml` `[tools]`; espflash uses per-platform `asset_pattern` because its release also ships `cargo-espflash`.
+- ldproxy is pinned by `LDPROXY_VERSION` in `mise.toml` and installed by `mise run setup` with the `esp` toolchain. A mise `cargo:` tool would be installed before that toolchain exists and fail on `rust-toolchain.toml`.
 - ESP-IDF version is pinned by `ESP_IDF_VERSION` in `.cargo/config.toml` and installed by `esp-idf-sys` into `~/.espressif` (shared across checkouts).
 
 ## 8. Testing Strategy
