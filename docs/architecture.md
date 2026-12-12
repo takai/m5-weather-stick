@@ -118,8 +118,12 @@ Constructors enforce invariants and return `ModelError` on violation:
 
 - Screen: 240×135, landscape (`display::SCREEN_SIZE`); each screen clears to `display::BACKGROUND` first.
 - Daily screen (`display::daily::draw_daily`): condition icon and label on the left; high (▲), low (▼), and precipitation probability (drop) on the right in 2× magnified 9×15 bold text.
-- Temperatures are rounded to whole degrees and clamped to −999…999, so any value fits in its row.
-- `display::daily::layout` defines disjoint on-screen regions; host tests render into a framebuffer and assert nothing is drawn off screen or outside those regions.
+- Hourly screen (`display::hourly::draw_hourly`): the first 6 entries of the given hours in 40 px columns, each with time (`HH:MM`), half-size icon, temperature, and precipitation probability.
+- Weekly screen (`display::weekly::draw_weekly`): the first 7 days in 34 px columns, each with weekday (`Date::weekday`), half-size icon, high, and low.
+- Hourly and weekly screens leave columns blank when given fewer entries; extra entries are not drawn.
+- Condition icons (`display::icon`) are drawn on a 64×64 grid; compact screens reuse them at 32×32 by downsampling.
+- Temperatures are rounded to whole degrees and clamped to −999…999 on the daily screen and −99…99 on the hourly and weekly screens, so any value fits in its region.
+- Each screen's `layout` module defines disjoint on-screen regions; host tests render into a framebuffer and assert nothing is drawn off screen or outside those regions.
 
 ## 5. Runtime and Data Flow
 
