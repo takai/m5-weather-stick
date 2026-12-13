@@ -13,6 +13,7 @@ use esp_idf_hal::delay::Ets;
 use esp_idf_hal::gpio::{AnyIOPin, Gpio21, Gpio45, IOPin, Input, Output, PinDriver, Pull};
 use esp_idf_hal::ledc::config::TimerConfig;
 use esp_idf_hal::ledc::{LedcDriver, LedcTimerDriver, Resolution};
+use esp_idf_hal::modem::Modem;
 use esp_idf_hal::peripherals::Peripherals;
 use esp_idf_hal::spi::config::Config as SpiConfig;
 use esp_idf_hal::spi::{SpiDeviceDriver, SpiDriver, SpiDriverConfig};
@@ -60,6 +61,7 @@ pub struct Board {
     pub display: Display,
     pub backlight: Backlight,
     pub buttons: Buttons,
+    modem: Option<Modem>,
 }
 
 impl Board {
@@ -125,7 +127,14 @@ impl Board {
             display,
             backlight,
             buttons,
+            modem: Some(peripherals.modem),
         })
+    }
+
+    /// Hands the radio modem to the network stack. Returns `None` after the
+    /// first call.
+    pub fn take_modem(&mut self) -> Option<Modem> {
+        self.modem.take()
     }
 }
 

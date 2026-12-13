@@ -1,2 +1,14 @@
 //! Network: manages Wi-Fi connectivity, HTTPS, and time synchronization.
-//! ESP-IDF only.
+//!
+//! `backoff` is platform-independent and tested on the host. Everything else
+//! talks to ESP-IDF and runs on a dedicated worker thread (see [`worker`]) so
+//! network operations never block display updates or button handling.
+
+pub mod backoff;
+
+#[cfg(target_os = "espidf")]
+pub mod http;
+#[cfg(target_os = "espidf")]
+pub mod wifi;
+#[cfg(target_os = "espidf")]
+pub mod worker;

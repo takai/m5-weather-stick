@@ -118,8 +118,12 @@ Constructors enforce invariants and return `ModelError` on violation:
 
 - Screen: 240×135, landscape (`display::SCREEN_SIZE`); each screen clears to `display::BACKGROUND` first.
 - Daily screen (`display::daily::draw_daily`): condition icon and label on the left; high (▲), low (▼), and precipitation probability (drop) on the right in 2× magnified 9×15 bold text.
-- Temperatures are rounded to whole degrees and clamped to −999…999, so any value fits in its row.
-- `display::daily::layout` defines disjoint on-screen regions; host tests render into a framebuffer and assert nothing is drawn off screen or outside those regions.
+- Hourly screen (`display::hourly::draw_hourly`): the first 6 entries of the given hours in 40 px columns, each with time (`HH:MM`), half-size icon, temperature, and precipitation probability.
+- Weekly screen (`display::weekly::draw_weekly`): the first 7 days in 34 px columns, each with weekday (`Date::weekday`), half-size icon, high, and low.
+- Hourly and weekly screens leave columns blank when given fewer entries; extra entries are not drawn.
+- Condition icons (`display::icon`) are drawn on a 64×64 grid; compact screens reuse them at 32×32 by downsampling.
+- Temperatures are rounded to whole degrees and clamped to −999…999 on the daily screen and −99…99 on the hourly and weekly screens, so any value fits in its region.
+- Each screen's `layout` module defines disjoint on-screen regions; host tests render into a framebuffer and assert nothing is drawn off screen or outside those regions.
 - Test pattern (`display::test_pattern::draw_test_pattern`) for hardware checks: 1-px white frame (panel offset), red/green/blue/yellow markers at top-left/top-right/bottom-left/bottom-right (rotation, mirroring), red-green-blue-cyan-yellow-white bars (color order, inversion), and a text label.
 
 ### Board
@@ -132,7 +136,30 @@ Constructors enforce invariants and return `ModelError` on violation:
 - Buttons: A on G11, B on G12, active low with internal pull-ups. `Buttons::poll()` must be called at least every 10 ms.
 - Debouncing (`board::button::Debouncer`): a level change is accepted after being stable for 20 ms. Each press produces exactly one event: `LongPress` once held 1 s (reported while held), otherwise `ShortPress` on release. A button held at boot produces no event for that press.
 - Power: USB-powered, always on. ESP-IDF power management and tickless idle stay disabled (`sdkconfig.defaults`); the PMIC is left at its defaults.
-- Until the application is wired up, `main` shows the test pattern, logs every button event, and cycles brightness 100 → 50 → 10 → 0 % with a short press of A.
+- Until the application is wired up, `main` shows the test pattern, logs every button event, and cycles brightness 100 → 50 → 10 → 0 % with a short press of A. The same loop polls the buttons every 10 ms and drains network events without blocking.
+- `Board::take_modem` hands the radio modem to the network worker once.
+
+### Network
+
+`network::worker::spawn` starts Wi-Fi and SNTP and runs a dedicated `network` thread that owns them and the HTTPS client. The application talks to it through `NetworkHandle`, whose methods never block indefinitely:
+
+- `submit(NetworkRequest::Get { url })`: queues at most one request; returns `SubmitError::Busy` if one is pending.
+- `try_event` / `event_timeout`: `Connected`, `Disconnected { retry_in }`, `TimeSynchronized`, `Response { url, result }`.
+- `is_time_synchronized`: set by the SNTP callback on the first successful sync after boot.
+
+Bounds:
+
+- Wi-Fi: 15 s to associate, 15 s to obtain an IP address. The link is checked every 1 s; on loss the worker reconnects.
+- HTTPS (`network::http::get`): `https://` only; certificate verified against the ESP-IDF certificate bundle, hostname checked; 10 s per connect/read; 30 s for the whole request; body capped at 32 KiB.
+- While offline, requests fail immediately with an error response.
+
+Backoff (`network::backoff`, platform-independent, host-tested):
+
+- `BackoffPolicy::delay(n)`: zero for no failures, otherwise `initial × 2^(n−1)` capped at `max`; saturates instead of overflowing.
+- `Backoff` counts consecutive failures; `record_success` resets to the initial delay.
+- Wi-Fi reconnection uses 2 s doubling up to 5 min.
+
+Until stored configuration lands (REC-17, REC-18), `main` reads development credentials from the build-time variables `WEATHER_STICK_WIFI_SSID` and `WEATHER_STICK_WIFI_PASSWORD` (networking is disabled if unset) and fetches one St. John's forecast on every connection as a smoke check. Credentials are compiled into the image; never log them, and do not distribute such builds.
 
 ## 5. Runtime and Data Flow
 
@@ -148,6 +175,27 @@ Network operations must not block display updates or user interaction indefinite
 ### Configuration
 
 Users configure Wi-Fi, forecast location, brightness, and active hours through an on-device SoftAP setup page; buttons also cycle brightness, and an optional gitignored build-time file seeds defaults for development. Settings persist in NVS. See [ADR 0001](adr/0001-device-configuration.md).
+
+`config::Config` holds the validated settings; each field type rejects invalid input with `ConfigError`, which never contains the rejected value:
+
+- `WifiCredentials`: SSID 1–32 bytes; password empty (open network), 8–63 printable ASCII characters, or 64 hex digits.
+- `Location` (from `weather::model`): latitude ±90, longitude ±180.
+- `TimezoneName`: IANA syntax only (`/`-separated parts of ASCII letters, digits, `_`, `-`, `+`; at most 64 bytes); the weather provider decides whether the zone exists.
+- `Brightness`: level 1–5.
+- `ActiveHours`: start and end hour 0–23, half-open `[start, end)`, may wrap past midnight; equal bounds mean always active.
+
+`Debug` output of `WifiCredentials` and `Config` shows the password as `<redacted>`.
+
+### Persistence
+
+`storage::Storage` loads and saves the configuration and the last valid forecast on top of a `KeyValueStore` (byte blobs by key). The logic is host-tested with `storage::MemoryStore`; `storage::nvs::NvsStore` stores blobs in NVS namespace `weather_stick` (device only).
+
+- Keys: `config`, `forecast`.
+- Encoding: JSON envelope `{"version": 1, "data": ...}` (`storage::FORMAT_VERSION`). The forecast stores its retrieval time; validity is recomputed on load.
+- Data that is not valid JSON, has another format version, or violates a domain invariant loads as `None`; only backend failures are errors. The next save overwrites it. Bump `FORMAT_VERSION` on any incompatible encoding change.
+- Saves compare with the stored bytes and write only on change; they return whether a write happened. A newly fetched forecast always differs (new retrieval time), so each successful fetch writes once (~3 KB).
+- `load_forecast` does not check the cached forecast against the current configuration; callers compare its location and timezone after a configuration change.
+- The Wi-Fi password is stored in plaintext in NVS (flash encryption is not enabled).
 
 ## 6. Reliability and Security
 
@@ -181,6 +229,7 @@ weather-stick/
 │   ├── lib.rs
 │   ├── main.rs
 │   ├── app.rs
+│   ├── config.rs
 │   ├── board.rs
 │   ├── weather.rs
 │   ├── display.rs
@@ -195,8 +244,8 @@ Expose consistent `mise run build`, `mise run flash`, `mise run monitor`, `mise 
 
 A single package with a library and a binary, split by `cfg` gating rather than separate crates:
 
-- `src/lib.rs` (`weather_stick`) holds all modules. `app`, `weather`, and `display` are platform-independent and compile on every target.
-- `network` and `storage` compile only for `target_os = "espidf"`. `board` keeps host-testable logic (`board::button`, `board::backlight`) on every target and gates its drivers (`board::m5sticks3`).
+- `src/lib.rs` (`weather_stick`) holds all modules. `app`, `config`, `weather`, `display`, and `storage` are platform-independent and compile on every target.
+- `board`, `network`, and `storage` compile everywhere but gate their ESP-IDF parts: `board::m5sticks3` (host keeps `board::button`, `board::backlight`), `network::{wifi, http, worker}` (host keeps `network::backoff`), and `storage::nvs`.
 - `esp-idf-svc` and `esp-idf-hal` are target-specific dependencies, so host builds never compile ESP-IDF.
 - `build.rs` emits ESP-IDF link settings only for the device target.
 - `src/main.rs` is the firmware entry point; on the host it exits with an error.
