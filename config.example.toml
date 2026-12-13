@@ -1,0 +1,26 @@
+# Development-only build-time defaults (ADR 0001).
+#
+# Copy to `config.toml` (gitignored) and edit. When present at build time it
+# is embedded in the firmware and seeds NVS on first boot if no configuration
+# is stored. A stored configuration is never overwritten; erase NVS
+# (`espflash erase-flash`) to re-seed. Do not distribute such builds: the
+# Wi-Fi password is in the image in plaintext.
+
+[wifi]
+ssid = "MyNetwork"
+# Empty for an open network, 8-63 printable ASCII characters, or 64 hex digits.
+password = "change-me-please"
+
+[location]
+latitude = 47.5615
+longitude = -52.7126
+# IANA timezone name.
+timezone = "America/St_Johns"
+
+[display]
+# 1 (dimmest) to 5 (brightest).
+brightness = 3
+# Display is active from start:00 up to, but excluding, end:00 (0-23). The
+# range may wrap past midnight; equal values mean always active.
+active_start_hour = 7
+active_end_hour = 23

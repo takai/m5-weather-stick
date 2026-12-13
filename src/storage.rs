@@ -63,6 +63,13 @@ impl<S: KeyValueStore> Storage<S> {
             .and_then(|bytes| codec::decode_config(&bytes)))
     }
 
+    /// Whether any configuration entry exists, even one that
+    /// [`load_config`](Self::load_config) cannot read (e.g. written by a
+    /// newer format version). Errors only on backend failures.
+    pub fn has_config_entry(&mut self) -> anyhow::Result<bool> {
+        Ok(self.store.get(CONFIG_KEY)?.is_some())
+    }
+
     /// Writes the configuration unless it is already stored. Returns whether
     /// it was written.
     pub fn save_config(&mut self, config: &Config) -> anyhow::Result<bool> {
