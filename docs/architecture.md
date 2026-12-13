@@ -171,6 +171,8 @@ Backoff (`network::backoff`, platform-independent, host-tested):
 
 Until refresh scheduling lands, `main` connects with the stored Wi-Fi credentials and fetches one forecast for the stored location and timezone on every connection as a smoke check.
 
+Without a stored configuration, `main` boots into setup mode.
+
 ## 5. Runtime and Data Flow
 
 1. Initialize the board and load local configuration and any cached forecast.
@@ -211,12 +213,28 @@ An optional `config.toml` in the repository root (gitignored; template: `config.
 
 `storage::Storage` loads and saves the configuration and the last valid forecast on top of a `KeyValueStore` (byte blobs by key). The logic is host-tested with `storage::MemoryStore`; `storage::nvs::NvsStore` stores blobs in NVS namespace `weather_stick` (device only).
 
-- Keys: `config`, `forecast`.
+- Keys: `config`, `forecast`, `setup_request` (one-shot setup-mode request; see Setup Mode).
 - Encoding: JSON envelope `{"version": 1, "data": ...}` (`storage::FORMAT_VERSION`). The forecast stores its retrieval time; validity is recomputed on load.
 - Data that is not valid JSON, has another format version, or violates a domain invariant loads as `None`; only backend failures are errors. The next save overwrites it. Bump `FORMAT_VERSION` on any incompatible encoding change.
 - Saves compare with the stored bytes and write only on change; they return whether a write happened. A newly fetched forecast always differs (new retrieval time), so each successful fetch writes once (~3 KB).
 - `load_forecast` does not check the cached forecast against the current configuration; callers compare its location and timezone after a configuration change.
 - The Wi-Fi password is stored in plaintext in NVS (flash encryption is not enabled).
+
+### Setup Mode
+
+Entry/exit logic lives in `setup` (platform-independent, host-tested); `network::softap` runs the access point (device only).
+
+- Boot (`setup::boot_mode`): setup mode when no configuration is stored (and no build-time credentials), or when a setup request is pending; otherwise normal operation.
+- Runtime triggers (`setup::EntryTrigger`):
+  - `CONNECT_RETRY_BUDGET` (5) consecutive failed connection attempts before the first successful connection since boot (at most ~3 min with the worker's timeouts and backoff). Later outages of a known-good network never enter setup mode, so the cached forecast stays on screen.
+  - A button hold of at least `LONG_PRESS` (3 s). Not wired yet: `board::Buttons` reports a single `LongPress` after 1 s but not the hold duration, so `main` does not feed `TriggerEvent::ButtonHeld` yet.
+- A runtime trigger writes the `setup_request` key and reboots; the next boot takes (clears) it and enters setup mode. Setup mode therefore always starts with the modem unused.
+- SoftAP: WPA2-Personal, channel 1, at most 2 stations. SSID `WeatherStick-XXXX` (last two SoftAP MAC bytes in hex). The Wi-Fi driver gets no NVS partition, so the AP configuration is not persisted.
+- Passphrase (`setup::Passphrase`): 12 characters from 31 unambiguous lowercase letters and digits (~59 bits), generated per session from `esp_random` with the SAR ADC entropy source enabled (RF is still off) and rejection sampling for uniformity. `Debug` redacts it; it is never logged.
+- Session (`setup::SetupSession`): ends after `INACTIVITY_TIMEOUT_SECONDS` (10 min) without activity, or immediately after a successful save; the device then reboots. Activity is a station joining the SoftAP (station count polled every 1 s and rising); an idle associated station does not keep the session open. The setup page (REC-20) will also report requests (`Activity`) and `Saved`.
+- Release builds strip `debug`/`trace` logs (`log` feature `release_max_level_info`) because esp-idf-svc logs Wi-Fi configurations, passwords included, at debug level.
+- Any fatal error in `main` (normal or setup mode) is logged and followed by a restart after 10 s.
+- Setup screen (`display::setup::draw_setup`): title, then SSID, passphrase, and page URL (`http://<SoftAP IP>`) with captions, centered; values longer than their region are clipped. `main` draws it at full brightness in setup mode; logs show the SSID and URL only.
 
 ## 6. Reliability and Security
 
@@ -265,8 +283,8 @@ Expose consistent `mise run build`, `mise run flash`, `mise run monitor`, `mise 
 
 A single package with a library and a binary, split by `cfg` gating rather than separate crates:
 
-- `src/lib.rs` (`weather_stick`) holds all modules. `app`, `config`, `weather`, `display`, and `storage` are platform-independent and compile on every target.
-- `board`, `network`, and `storage` compile everywhere but gate their ESP-IDF parts: `board::m5sticks3` (host keeps `board::button`, `board::backlight`), `network::{wifi, http, worker}` (host keeps `network::backoff`), and `storage::nvs`.
+- `src/lib.rs` (`weather_stick`) holds all modules. `app`, `config`, `setup`, `weather`, `display`, and `storage` are platform-independent and compile on every target.
+- `board`, `network`, and `storage` compile everywhere but gate their ESP-IDF parts: `board::m5sticks3` (host keeps `board::button`, `board::backlight`), `network::{wifi, softap, http, worker}` (host keeps `network::backoff`), and `storage::nvs`.
 - `esp-idf-svc` and `esp-idf-hal` are target-specific dependencies, so host builds never compile ESP-IDF.
 - `build.rs` emits ESP-IDF link settings only for the device target.
 - `src/main.rs` is the firmware entry point; on the host it exits with an error.

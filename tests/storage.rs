@@ -3,6 +3,7 @@
 use weather_stick::config::{ActiveHours, Brightness, Config, TimezoneName, WifiCredentials};
 use weather_stick::storage::{
     KeyValueStore, MemoryStore, Storage, CONFIG_KEY, FORECAST_KEY, FORMAT_VERSION,
+    SETUP_REQUEST_KEY,
 };
 use weather_stick::weather::freshness::{RetrievedForecast, Timestamp};
 use weather_stick::weather::model::{
@@ -243,4 +244,45 @@ fn backend_errors_are_propagated() {
     assert!(storage.load_forecast().is_err());
     assert!(storage.save_config(&config(3)).is_err());
     assert!(storage.save_forecast(&forecast(DEC_12_UTC)).is_err());
+    assert!(storage.request_setup().is_err());
+    assert!(storage.take_setup_request().is_err());
+}
+
+#[test]
+fn no_setup_request_by_default() {
+    let mut storage = storage();
+    assert!(!storage.take_setup_request().unwrap());
+    assert_eq!(storage.store().writes(), 0);
+}
+
+#[test]
+fn setup_request_is_taken_once() {
+    let mut storage = storage();
+    storage.request_setup().unwrap();
+    let mut storage = Storage::new(storage.into_inner());
+    assert!(storage.take_setup_request().unwrap());
+    assert!(!storage.take_setup_request().unwrap());
+}
+
+#[test]
+fn taking_without_a_request_does_not_write() {
+    let mut storage = storage();
+    storage.request_setup().unwrap();
+    storage.take_setup_request().unwrap();
+    let writes = storage.store().writes();
+    storage.take_setup_request().unwrap();
+    assert_eq!(storage.store().writes(), writes);
+}
+
+#[test]
+fn unknown_setup_request_value_is_not_a_request() {
+    let mut store = MemoryStore::default();
+    store.set(SETUP_REQUEST_KEY, b"garbage").unwrap();
+    let mut storage = Storage::new(store);
+    assert!(!storage.take_setup_request().unwrap());
+}
+
+#[test]
+fn setup_request_key_fits_nvs() {
+    assert!(SETUP_REQUEST_KEY.len() <= 15);
 }
