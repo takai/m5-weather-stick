@@ -248,10 +248,22 @@ Entry/exit logic lives in `setup` (platform-independent, host-tested); `network:
 - A runtime trigger writes the `setup_request` key and reboots; the next boot takes (clears) it and enters setup mode. Setup mode therefore always starts with the modem unused.
 - SoftAP: WPA2-Personal, channel 1, at most 2 stations. SSID `WeatherStick-XXXX` (last two SoftAP MAC bytes in hex). The Wi-Fi driver gets no NVS partition, so the AP configuration is not persisted.
 - Passphrase (`setup::Passphrase`): 12 characters from 31 unambiguous lowercase letters and digits (~59 bits), generated per session from `esp_random` with the SAR ADC entropy source enabled (RF is still off) and rejection sampling for uniformity. `Debug` redacts it; it is never logged.
-- Session (`setup::SetupSession`): ends after `INACTIVITY_TIMEOUT_SECONDS` (10 min) without activity, or immediately after a successful save; the device then reboots. Activity is a station joining the SoftAP (station count polled every 1 s and rising); an idle associated station does not keep the session open. The setup page (REC-20) will also report requests (`Activity`) and `Saved`.
+- Session (`setup::SetupSession`): ends after `INACTIVITY_TIMEOUT_SECONDS` (10 min) without activity, or immediately after a successful save; the device then reboots. Activity is a station joining the SoftAP (station count polled every 1 s and rising); an idle associated station does not keep the session open. Every setup page request is also `Activity`; a successful save is `Saved`. After either exit, `main` waits 1 s so the reply reaches the browser, then reboots.
 - Release builds strip `debug`/`trace` logs (`log` feature `release_max_level_info`) because esp-idf-svc logs Wi-Fi configurations, passwords included, at debug level.
 - Any fatal error in `main` (normal or setup mode) is logged and followed by a restart after 10 s.
 - Setup screen (`display::setup::draw_setup`): title, then SSID, passphrase, and page URL (`http://<SoftAP IP>`) with captions, centered; values longer than their region are clipped. `main` draws it at full brightness in setup mode; logs show the SSID and URL only.
+
+### Setup Page
+
+Form parsing and validation (`setup::form`) and HTML rendering and saving (`setup::page`) are platform-independent and host-tested. `network::setup_server` (device only) serves them on port 80 with `esp_http_server` and forwards request bodies unchanged.
+
+- `GET /`: form prefilled from the stored configuration (defaults when none: brightness 3, active hours 0–0). The stored SSID is shown; the password input is always empty.
+- `POST /` (`application/x-www-form-urlencoded`, at most `MAX_BODY_BYTES` = 2048, else 413): fields `ssid`, `password`, `latitude`, `longitude`, `timezone`, `brightness`, `active_start_hour`, `active_end_hour`. Values other than SSID and password are trimmed.
+- Validation reports one inline error per invalid field (reply 400) and re-renders the submitted values, except the password, which is never echoed. Error messages never contain submitted values.
+- Password retention: an empty password keeps the stored one only when the SSID is unchanged; with a new SSID (or nothing stored) it means an open network.
+- On success the configuration is saved to NVS, a "Settings saved" page is returned (200), and the session ends with `Saved`, which reboots into normal operation.
+- All replies send `Cache-Control: no-store`. Request bodies are never logged.
+- `CONFIG_HTTPD_MAX_REQ_HDR_LEN` is raised to 1024: phone browsers exceed the 512-byte default, which fails with 431.
 
 ## 6. Reliability and Security
 
@@ -301,7 +313,7 @@ Expose consistent `mise run build`, `mise run flash`, `mise run monitor`, `mise 
 A single package with a library and a binary, split by `cfg` gating rather than separate crates:
 
 - `src/lib.rs` (`weather_stick`) holds all modules. `app`, `config`, `setup`, `weather`, `display`, and `storage` are platform-independent and compile on every target.
-- `board`, `network`, and `storage` compile everywhere but gate their ESP-IDF parts: `board::m5sticks3` (host keeps `board::button`, `board::backlight`), `network::{wifi, softap, http, worker}` (host keeps `network::backoff`), and `storage::nvs`.
+- `board`, `network`, and `storage` compile everywhere but gate their ESP-IDF parts: `board::m5sticks3` (host keeps `board::button`, `board::backlight`), `network::{wifi, softap, setup_server, http, worker}` (host keeps `network::backoff`), and `storage::nvs`.
 - `esp-idf-svc` and `esp-idf-hal` are target-specific dependencies, so host builds never compile ESP-IDF.
 - `build.rs` emits ESP-IDF link settings only for the device target.
 - `src/main.rs` is the firmware entry point; on the host it exits with an error.

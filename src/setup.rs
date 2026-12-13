@@ -6,7 +6,11 @@
 //! fresh boot: runtime triggers ([`EntryTrigger`]) store a request and reboot,
 //! and [`boot_mode`] picks it up. A [`SetupSession`] ends after
 //! [`INACTIVITY_TIMEOUT_SECONDS`] without activity or after a successful
-//! save; the caller then reboots into normal operation.
+//! save; the caller then reboots into normal operation. The setup page's
+//! form handling lives in [`form`] and its HTML in [`page`].
+
+pub mod form;
+pub mod page;
 
 use std::fmt;
 use std::time::Duration;
