@@ -170,6 +170,8 @@ Backoff (`network::backoff`, platform-independent, host-tested):
 - `Backoff` counts consecutive failures; `record_success` resets to the initial delay.
 - Wi-Fi reconnection uses 2 s doubling up to 5 min.
 
+Without a stored configuration, `main` boots into setup mode.
+
 ## 5. Runtime and Data Flow
 
 1. Initialize the board and load local configuration and any cached forecast.
@@ -183,12 +185,14 @@ Network operations must not block display updates or user interaction indefinite
 
 `main` implements this with one event loop on the main thread plus the network worker thread:
 
-- Boot: take the board, seed and load the configuration, load the cached forecast (a storage error counts as no cache), send `Started`, draw the first frame, then turn the backlight on at 100 % (configured brightness and active hours: REC-16).
-- With a stored configuration, spawn the network worker for the stored Wi-Fi credentials and request `open_meteo::forecast_url` for the stored location and timezone. Without one, or if the worker fails to start (logged), networking stays disabled and the screen shows "No Wi-Fi" (setup mode: REC-19).
+- Boot: take the board, seed and load the configuration, and pick the boot mode (`setup::boot_mode`); setup mode is described under Configuration. In normal mode, load the cached forecast (a storage error counts as no cache), send `Started`, draw the first frame, then turn the backlight on per display power.
+- Spawn the network worker for the stored Wi-Fi credentials and request `open_meteo::forecast_url` for the stored location and timezone. If the worker fails to start (logged), networking stays disabled and the screen shows "No Wi-Fi".
 - Every 10 ms: poll the buttons, drain worker events with `try_event`, and send `Tick` once per second. Nothing in the loop waits on the network.
-- Event mapping: short press of A → `ButtonPressed` (B and long presses are unused until REC-19/REC-21); `Connected` → `NetworkUp`; `Disconnected` → `NetworkDown`; `TimeSynchronized` → `ClockSynced` with the system time; `Response` → `Event::from_http_response`, or `FetchFailed(Network)` on a transport error.
+- Event mapping: outside active hours a short press first only wakes the display; otherwise a short press of A → `ButtonPressed` and of B cycles and saves the brightness level (long presses are unused); `Connected` → `NetworkUp`; `Disconnected` → `NetworkDown`; `TimeSynchronized` → `ClockSynced` with the system time; `Response` → `Event::from_http_response`, or `FetchFailed(Network)` on a transport error.
 - Commands: `Render` → `display::draw_screen` on the panel; `StartFetch` → `NetworkHandle::submit` (a refused request becomes `FetchFailed(Network)`); `PersistForecast` → `Storage::save_forecast`; `ScheduleRefresh` is only logged, since the 1 s `Tick` reaches any due time. Render and persistence errors are logged and do not stop the loop.
-- The cached forecast is not compared with the stored location; the configuration cannot change at runtime until setup mode (REC-19).
+- Display power uses the local hour from `App::wall_clock` and the UTC offset of the current forecast; until both are known the display stays on.
+- `setup::EntryTrigger` watches `Connected`/`Disconnected`; when the stored network keeps failing, `main` requests setup mode and restarts.
+- The cached forecast is not compared with the stored location; the configuration changes only through setup mode, which reboots.
 
 ### Configuration
 
@@ -203,6 +207,13 @@ Users configure Wi-Fi, forecast location, brightness, and active hours through a
 - `ActiveHours`: start and end hour 0–23, half-open `[start, end)`, may wrap past midnight; equal bounds mean always active.
 
 `Debug` output of `WifiCredentials` and `Config` shows the password as `<redacted>`.
+
+Display power (`app::display_power`) applies brightness and active hours to the backlight only; forecast refreshes and network recovery continue during inactive hours.
+
+- `display_mode(local_hour, brightness, active_hours, woken)`: `On(brightness)` inside active hours or while the local hour is unknown (clock unsynced or no UTC offset yet); outside them `Dimmed` if woken, else `Off`.
+- `backlight_brightness`: levels 1–5 → 10, 25, 45, 70, 100 %; `Dimmed` → 5 %; `Off` → 0 %.
+- `DisplayPower::press`: while off, a press only wakes the display (`PressOutcome::Woke`) for `WAKE_DURATION_SECONDS` (30 s); while woken, a press is handled normally and restarts the wake.
+- `DisplayPower::cycle_brightness`: 1 → 2 → … → 5 → 1. The caller saves `Config::with_brightness`; `Storage` skips unchanged writes. While dimmed, the new level applies from the next active period.
 
 #### Build-time defaults (development only)
 
@@ -219,12 +230,28 @@ An optional `config.toml` in the repository root (gitignored; template: `config.
 
 `storage::Storage` loads and saves the configuration and the last valid forecast on top of a `KeyValueStore` (byte blobs by key). The logic is host-tested with `storage::MemoryStore`; `storage::nvs::NvsStore` stores blobs in NVS namespace `weather_stick` (device only).
 
-- Keys: `config`, `forecast`.
+- Keys: `config`, `forecast`, `setup_request` (one-shot setup-mode request; see Setup Mode).
 - Encoding: JSON envelope `{"version": 1, "data": ...}` (`storage::FORMAT_VERSION`). The forecast stores its retrieval time; validity is recomputed on load.
 - Data that is not valid JSON, has another format version, or violates a domain invariant loads as `None`; only backend failures are errors. The next save overwrites it. Bump `FORMAT_VERSION` on any incompatible encoding change.
 - Saves compare with the stored bytes and write only on change; they return whether a write happened. A newly fetched forecast always differs (new retrieval time), so each successful fetch writes once (~3 KB).
 - `load_forecast` does not check the cached forecast against the current configuration; callers compare its location and timezone after a configuration change.
 - The Wi-Fi password is stored in plaintext in NVS (flash encryption is not enabled).
+
+### Setup Mode
+
+Entry/exit logic lives in `setup` (platform-independent, host-tested); `network::softap` runs the access point (device only).
+
+- Boot (`setup::boot_mode`): setup mode when no configuration is stored (and no build-time credentials), or when a setup request is pending; otherwise normal operation.
+- Runtime triggers (`setup::EntryTrigger`):
+  - `CONNECT_RETRY_BUDGET` (5) consecutive failed connection attempts before the first successful connection since boot (at most ~3 min with the worker's timeouts and backoff). Later outages of a known-good network never enter setup mode, so the cached forecast stays on screen.
+  - A button hold of at least `LONG_PRESS` (3 s). Not wired yet: `board::Buttons` reports a single `LongPress` after 1 s but not the hold duration, so `main` does not feed `TriggerEvent::ButtonHeld` yet.
+- A runtime trigger writes the `setup_request` key and reboots; the next boot takes (clears) it and enters setup mode. Setup mode therefore always starts with the modem unused.
+- SoftAP: WPA2-Personal, channel 1, at most 2 stations. SSID `WeatherStick-XXXX` (last two SoftAP MAC bytes in hex). The Wi-Fi driver gets no NVS partition, so the AP configuration is not persisted.
+- Passphrase (`setup::Passphrase`): 12 characters from 31 unambiguous lowercase letters and digits (~59 bits), generated per session from `esp_random` with the SAR ADC entropy source enabled (RF is still off) and rejection sampling for uniformity. `Debug` redacts it; it is never logged.
+- Session (`setup::SetupSession`): ends after `INACTIVITY_TIMEOUT_SECONDS` (10 min) without activity, or immediately after a successful save; the device then reboots. Activity is a station joining the SoftAP (station count polled every 1 s and rising); an idle associated station does not keep the session open. The setup page (REC-20) will also report requests (`Activity`) and `Saved`.
+- Release builds strip `debug`/`trace` logs (`log` feature `release_max_level_info`) because esp-idf-svc logs Wi-Fi configurations, passwords included, at debug level.
+- Any fatal error in `main` (normal or setup mode) is logged and followed by a restart after 10 s.
+- Setup screen (`display::setup::draw_setup`): title, then SSID, passphrase, and page URL (`http://<SoftAP IP>`) with captions, centered; values longer than their region are clipped. `main` draws it at full brightness in setup mode; logs show the SSID and URL only.
 
 ## 6. Reliability and Security
 
@@ -273,8 +300,8 @@ Expose consistent `mise run build`, `mise run flash`, `mise run monitor`, `mise 
 
 A single package with a library and a binary, split by `cfg` gating rather than separate crates:
 
-- `src/lib.rs` (`weather_stick`) holds all modules. `app`, `config`, `weather`, `display`, and `storage` are platform-independent and compile on every target.
-- `board`, `network`, and `storage` compile everywhere but gate their ESP-IDF parts: `board::m5sticks3` (host keeps `board::button`, `board::backlight`), `network::{wifi, http, worker}` (host keeps `network::backoff`), and `storage::nvs`.
+- `src/lib.rs` (`weather_stick`) holds all modules. `app`, `config`, `setup`, `weather`, `display`, and `storage` are platform-independent and compile on every target.
+- `board`, `network`, and `storage` compile everywhere but gate their ESP-IDF parts: `board::m5sticks3` (host keeps `board::button`, `board::backlight`), `network::{wifi, softap, http, worker}` (host keeps `network::backoff`), and `storage::nvs`.
 - `esp-idf-svc` and `esp-idf-hal` are target-specific dependencies, so host builds never compile ESP-IDF.
 - `build.rs` emits ESP-IDF link settings only for the device target.
 - `src/main.rs` is the firmware entry point; on the host it exits with an error.

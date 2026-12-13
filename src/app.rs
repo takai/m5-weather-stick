@@ -6,6 +6,8 @@
 //! [`Command`]s (rendering, fetching, persisting, timers). The state machine
 //! itself has no side effects, so it runs on the host.
 
+pub mod display_power;
+
 use crate::weather::freshness::{Freshness, RetrievedForecast, Timestamp};
 use crate::weather::model::{Date, ForecastSnapshot};
 use crate::weather::open_meteo;
