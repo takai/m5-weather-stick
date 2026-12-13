@@ -8,6 +8,7 @@
 pub mod daily;
 pub mod hourly;
 mod icon;
+pub mod status;
 pub mod test_pattern;
 pub mod weekly;
 
