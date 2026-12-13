@@ -10,7 +10,8 @@ fn main() -> anyhow::Result<()> {
     use weather_stick::display::test_pattern::draw_test_pattern;
     use weather_stick::network::wifi::WifiCredentials;
     use weather_stick::network::worker::{self, NetworkEvent, NetworkRequest};
-    use weather_stick::weather::model::Location;
+    use weather_stick::storage::nvs::NvsStore;
+    use weather_stick::storage::Storage;
     use weather_stick::weather::open_meteo;
 
     /// Brightness levels cycled by a short press of button A.
@@ -31,35 +32,44 @@ fn main() -> anyhow::Result<()> {
         .backlight
         .set(Brightness::from_percent(LEVELS[level]))?;
 
-    // Development-only credentials until stored configuration lands (REC-17,
-    // REC-18). Never logged.
-    let network = match (
-        option_env!("WEATHER_STICK_WIFI_SSID"),
-        option_env!("WEATHER_STICK_WIFI_PASSWORD"),
-    ) {
-        (Some(ssid), Some(password)) => {
-            let modem = board
-                .take_modem()
-                .ok_or_else(|| anyhow::anyhow!("modem already taken"))?;
-            Some(worker::spawn(
-                modem,
-                EspSystemEventLoop::take()?,
-                Some(EspDefaultNvsPartition::take()?),
-                WifiCredentials {
-                    ssid: ssid.into(),
-                    password: password.into(),
-                },
-            )?)
+    let nvs = EspDefaultNvsPartition::take()?;
+    let mut storage = Storage::new(NvsStore::new(nvs.clone())?);
+    // Development-only defaults from the gitignored `config.toml` (ADR 0001),
+    // embedded by build.rs only when the file exists, so builds without it
+    // carry no seed or TOML parser. Outcomes and errors never contain
+    // configuration values.
+    #[cfg(weather_stick_seed)]
+    {
+        use weather_stick::config::seed::{self, SeedOutcome};
+        const SEED: &str = include_str!(env!("WEATHER_STICK_SEED_PATH"));
+        match seed::seed_storage(&mut storage, Some(SEED))? {
+            SeedOutcome::Seeded => log::info!("configuration seeded from config.toml"),
+            SeedOutcome::Rejected(e) => log::warn!("config.toml ignored: {e}"),
+            SeedOutcome::NotProvided | SeedOutcome::AlreadyConfigured => {}
         }
-        _ => {
-            log::warn!("no Wi-Fi credentials configured; networking disabled");
-            None
-        }
-    };
+    }
 
     // Temporary smoke check: fetch one forecast on every (re)connection.
     // Refresh scheduling belongs to the application state issue.
-    let url = open_meteo::forecast_url(Location::new(47.5615, -52.7126)?, "auto");
+    let network = match storage.load_config()? {
+        Some(config) => {
+            let modem = board
+                .take_modem()
+                .ok_or_else(|| anyhow::anyhow!("modem already taken"))?;
+            let credentials = WifiCredentials {
+                ssid: config.wifi().ssid().into(),
+                password: config.wifi().password().into(),
+            };
+            let url = open_meteo::forecast_url(config.location(), config.timezone().as_str());
+            let handle = worker::spawn(modem, EspSystemEventLoop::take()?, Some(nvs), credentials)?;
+            Some((handle, url))
+        }
+        None => {
+            // Setup mode (SoftAP page) lands in REC-19.
+            log::warn!("no configuration stored; networking disabled until setup");
+            None
+        }
+    };
 
     loop {
         for (button, event) in board.buttons.poll() {
@@ -73,7 +83,7 @@ fn main() -> anyhow::Result<()> {
         }
 
         // Never block here: buttons must be polled every 10 ms.
-        if let Some(network) = &network {
+        if let Some((network, url)) = &network {
             while let Some(event) = network.try_event() {
                 match event {
                     NetworkEvent::Connected => {

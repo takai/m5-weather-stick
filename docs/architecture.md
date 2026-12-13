@@ -169,7 +169,7 @@ Backoff (`network::backoff`, platform-independent, host-tested):
 - `Backoff` counts consecutive failures; `record_success` resets to the initial delay.
 - Wi-Fi reconnection uses 2 s doubling up to 5 min.
 
-Until stored configuration lands (REC-17, REC-18), `main` reads development credentials from the build-time variables `WEATHER_STICK_WIFI_SSID` and `WEATHER_STICK_WIFI_PASSWORD` (networking is disabled if unset) and fetches one St. John's forecast on every connection as a smoke check. Credentials are compiled into the image; never log them, and do not distribute such builds.
+Until refresh scheduling lands, `main` connects with the stored Wi-Fi credentials and fetches one forecast for the stored location and timezone on every connection as a smoke check.
 
 ## 5. Runtime and Data Flow
 
@@ -195,6 +195,17 @@ Users configure Wi-Fi, forecast location, brightness, and active hours through a
 - `ActiveHours`: start and end hour 0–23, half-open `[start, end)`, may wrap past midnight; equal bounds mean always active.
 
 `Debug` output of `WifiCredentials` and `Config` shows the password as `<redacted>`.
+
+#### Build-time defaults (development only)
+
+An optional `config.toml` in the repository root (gitignored; template: `config.example.toml`) seeds NVS on first boot.
+
+- For the device target, `build.rs` sets `cfg(weather_stick_seed)` and `WEATHER_STICK_SEED_PATH` only when the file exists; `main` embeds it with `include_str!`. Builds without the file, including CI, contain no seed.
+- While the file is absent, each firmware build recompiles the crate (a few seconds) so that creating the file is noticed. Host builds ignore the file.
+- Building with the file prints a Cargo warning: the Wi-Fi password is in the image in plaintext; do not distribute such builds.
+- At boot, `config::seed::seed_storage` runs only in builds with the file. It keeps any stored configuration entry, even one it cannot read (e.g. a newer format version); otherwise it parses and validates the file and saves it. To re-seed, erase NVS.
+- Unknown, missing, or mistyped fields and invalid values are rejected; nothing is stored and the device enters setup mode. `SeedError` never contains values from the file (TOML parser messages are dropped because they quote the input).
+- With no stored configuration after seeding, the device enters setup mode (REC-19; until then `main` logs and stops).
 
 ### Persistence
 
