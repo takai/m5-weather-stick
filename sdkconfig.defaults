@@ -1,5 +1,7 @@
 # Rust std needs a larger main task stack than the ESP-IDF default (3584).
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=8000
+# The main loop also parses forecasts (serde_json) and renders screens, so
+# leave headroom (same budget as the network worker's 12 KiB plus margin).
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
 
 CONFIG_FREERTOS_HZ=1000
 
