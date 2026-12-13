@@ -153,6 +153,16 @@ impl Brightness {
     pub fn level(self) -> u8 {
         self.0
     }
+
+    /// Next level for button cycling: one brighter, wrapping from
+    /// [`Brightness::MAX`] to [`Brightness::MIN`].
+    pub fn next(self) -> Self {
+        if self.0 >= Self::MAX {
+            Self(Self::MIN)
+        } else {
+            Self(self.0 + 1)
+        }
+    }
 }
 
 /// Local hours during which the display is active: from `start_hour:00`
@@ -181,6 +191,19 @@ impl ActiveHours {
 
     pub fn end_hour(self) -> u8 {
         self.end_hour
+    }
+
+    /// Whether the local `hour` (0-23) is active. Values above 23 are never
+    /// active.
+    pub fn contains(self, hour: u8) -> bool {
+        if hour > 23 {
+            return false;
+        }
+        if self.start_hour <= self.end_hour {
+            self.start_hour == self.end_hour || (self.start_hour..self.end_hour).contains(&hour)
+        } else {
+            hour >= self.start_hour || hour < self.end_hour
+        }
     }
 }
 
@@ -225,6 +248,12 @@ impl Config {
 
     pub fn brightness(&self) -> Brightness {
         self.brightness
+    }
+
+    /// This configuration with `brightness` replaced, e.g. after a button
+    /// press.
+    pub fn with_brightness(self, brightness: Brightness) -> Self {
+        Self { brightness, ..self }
     }
 
     pub fn active_hours(&self) -> ActiveHours {

@@ -136,7 +136,7 @@ Constructors enforce invariants and return `ModelError` on violation:
 - Buttons: A on G11, B on G12, active low with internal pull-ups. `Buttons::poll()` must be called at least every 10 ms.
 - Debouncing (`board::button::Debouncer`): a level change is accepted after being stable for 20 ms. Each press produces exactly one event: `LongPress` once held 1 s (reported while held), otherwise `ShortPress` on release. A button held at boot produces no event for that press.
 - Power: USB-powered, always on. ESP-IDF power management and tickless idle stay disabled (`sdkconfig.defaults`); the PMIC is left at its defaults.
-- Until the application is wired up, `main` shows the test pattern, logs every button event, and cycles brightness 100 → 50 → 10 → 0 % with a short press of A. The same loop polls the buttons every 10 ms and drains network events without blocking.
+- Until the application is wired up, `main` shows the test pattern, logs every button event, and applies display power (see Configuration): brightness and active hours from the stored configuration (always on at full brightness without one), a short press of B cycles and saves the brightness level, and outside active hours any short press first wakes the display. The local hour comes from the synchronized clock and the UTC offset of the fetched forecast (stored location, else St. John's). The same loop polls the buttons every 10 ms and drains network events without blocking.
 - `Board::take_modem` hands the radio modem to the network worker once.
 
 ### Network
@@ -185,6 +185,13 @@ Users configure Wi-Fi, forecast location, brightness, and active hours through a
 - `ActiveHours`: start and end hour 0–23, half-open `[start, end)`, may wrap past midnight; equal bounds mean always active.
 
 `Debug` output of `WifiCredentials` and `Config` shows the password as `<redacted>`.
+
+Display power (`app::display_power`) applies brightness and active hours to the backlight only; forecast refreshes and network recovery continue during inactive hours.
+
+- `display_mode(local_hour, brightness, active_hours, woken)`: `On(brightness)` inside active hours or while the local hour is unknown (clock unsynced or no UTC offset yet); outside them `Dimmed` if woken, else `Off`.
+- `backlight_brightness`: levels 1–5 → 10, 25, 45, 70, 100 %; `Dimmed` → 5 %; `Off` → 0 %.
+- `DisplayPower::press`: while off, a press only wakes the display (`PressOutcome::Woke`) for `WAKE_DURATION_SECONDS` (30 s); while woken, a press is handled normally and restarts the wake.
+- `DisplayPower::cycle_brightness`: 1 → 2 → … → 5 → 1. The caller saves `Config::with_brightness`; `Storage` skips unchanged writes. While dimmed, the new level applies from the next active period.
 
 ### Persistence
 

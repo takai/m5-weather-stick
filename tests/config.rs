@@ -18,6 +18,19 @@ fn config() -> Config {
 }
 
 #[test]
+fn with_brightness_replaces_only_the_brightness() {
+    let original = config();
+    let updated = original
+        .clone()
+        .with_brightness(Brightness::new(5).unwrap());
+    assert_eq!(updated.brightness().level(), 5);
+    assert_eq!(
+        updated.clone().with_brightness(original.brightness()),
+        original
+    );
+}
+
+#[test]
 fn accessors_return_validated_values() {
     let config = config();
     assert_eq!(config.wifi().ssid(), "HomeNet");
