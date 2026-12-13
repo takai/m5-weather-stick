@@ -19,6 +19,8 @@ use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::{Alignment, Baseline, Text, TextStyleBuilder};
 
+use crate::app::{Screen, UnavailableReason};
+use crate::weather::freshness::{RetrievedForecast, Timestamp};
 use crate::weather::model::Celsius;
 
 /// M5StickS3 panel (135x240) in landscape orientation.
@@ -26,6 +28,25 @@ pub const SCREEN_SIZE: Size = Size::new(240, 135);
 
 /// Color every screen is cleared to before drawing.
 pub const BACKGROUND: Rgb565 = Rgb565::BLACK;
+
+/// Clears `target` and draws `screen` for `forecast` at `now`, or the
+/// unavailable screen with `reason` (see each screen's `draw_*_screen`).
+pub fn draw_screen<D>(
+    target: &mut D,
+    screen: Screen,
+    forecast: Option<&RetrievedForecast>,
+    now: Option<Timestamp>,
+    reason: UnavailableReason,
+) -> Result<(), D::Error>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
+    match screen {
+        Screen::Daily => daily::draw_daily_screen(target, forecast, now, reason),
+        Screen::Hourly => hourly::draw_hourly_screen(target, forecast, now, reason),
+        Screen::Weekly => weekly::draw_weekly_screen(target, forecast, now, reason),
+    }
+}
 
 const TEXT: Rgb565 = Rgb565::WHITE;
 const HIGH_COLOR: Rgb565 = Rgb565::new(31, 24, 8);
