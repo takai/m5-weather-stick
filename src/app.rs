@@ -6,8 +6,11 @@
 //! [`Command`]s (rendering, fetching, persisting, timers). The state machine
 //! itself has no side effects, so it runs on the host.
 
+pub mod display_power;
+
 use crate::weather::freshness::{Freshness, RetrievedForecast, Timestamp};
 use crate::weather::model::{Date, ForecastSnapshot};
+use crate::weather::open_meteo;
 
 /// Product name shown in logs and on screen.
 pub const NAME: &str = "Weather Stick";
@@ -117,6 +120,23 @@ pub enum Event {
     /// Periodic wake-up; also sent when a [`Command::ScheduleRefresh`] time
     /// is reached.
     Tick,
+}
+
+impl Event {
+    /// Result event for a completed HTTP response to the forecast request:
+    /// any status other than 200 is a [`FetchFailure::Network`], a body that
+    /// fails [`open_meteo::parse_forecast`] is a
+    /// [`FetchFailure::InvalidResponse`]. Transport errors (no response at
+    /// all) are [`FetchFailure::Network`] too.
+    pub fn from_http_response(status: u16, body: &[u8]) -> Self {
+        if status != 200 {
+            return Self::FetchFailed(FetchFailure::Network);
+        }
+        match open_meteo::parse_forecast(body) {
+            Ok(snapshot) => Self::FetchSucceeded(snapshot),
+            Err(_) => Self::FetchFailed(FetchFailure::InvalidResponse),
+        }
+    }
 }
 
 /// Side effect the caller must perform.

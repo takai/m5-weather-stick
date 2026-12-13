@@ -112,6 +112,7 @@ Constructors enforce invariants and return `ModelError` on violation:
 - `ButtonPressed` cycles daily → hourly → weekly and renders.
 - Any event re-renders when the freshness or the forecast's local hour changes, so labels and hourly entries stay current. It also re-renders when an outdated forecast's age reaches a new whole hour, and when the unavailable reason changes while the current screen shows no forecast (no valid forecast, or no entries left for that screen).
 - `unavailable_reason()`, checked in order: `NoWifi` (network down), `NoTimeSync` (clock not synced), `FetchFailed` (at least one consecutive failure), `Fetching`.
+- `Event::from_http_response(status, body)`: `FetchSucceeded` only for HTTP 200 with a body `open_meteo::parse_forecast` accepts; another status is `FetchFailed(Network)`, a rejected body `FetchFailed(InvalidResponse)`.
 
 ### Presentation
 
@@ -134,6 +135,7 @@ Constructors enforce invariants and return `ModelError` on violation:
   - `hourly::draw_hourly_screen`: `RetrievedForecast::upcoming_hours` from the current local hour.
   - `weekly::draw_weekly_screen`: `RetrievedForecast::upcoming_days` from the current local date.
   - Each shows the unavailable screen when its selection is empty (e.g. hourly entries ended while daily entries remain valid).
+  - `display::draw_screen` dispatches an `app::Screen` to its entry point.
 - Test pattern (`display::test_pattern::draw_test_pattern`) for hardware checks: 1-px white frame (panel offset), red/green/blue/yellow markers at top-left/top-right/bottom-left/bottom-right (rotation, mirroring), red-green-blue-cyan-yellow-white bars (color order, inversion), and a text label.
 
 ### Board
@@ -146,7 +148,6 @@ Constructors enforce invariants and return `ModelError` on violation:
 - Buttons: A on G11, B on G12, active low with internal pull-ups. `Buttons::poll()` must be called at least every 10 ms.
 - Debouncing (`board::button::Debouncer`): a level change is accepted after being stable for 20 ms. Each press produces exactly one event: `LongPress` once held 1 s (reported while held), otherwise `ShortPress` on release. A button held at boot produces no event for that press.
 - Power: USB-powered, always on. ESP-IDF power management and tickless idle stay disabled (`sdkconfig.defaults`); the PMIC is left at its defaults.
-- Until the application is wired up, `main` shows the test pattern, logs every button event, and cycles brightness 100 → 50 → 10 → 0 % with a short press of A. The same loop polls the buttons every 10 ms and drains network events without blocking.
 - `Board::take_modem` hands the radio modem to the network worker once.
 
 ### Network
@@ -169,8 +170,6 @@ Backoff (`network::backoff`, platform-independent, host-tested):
 - `Backoff` counts consecutive failures; `record_success` resets to the initial delay.
 - Wi-Fi reconnection uses 2 s doubling up to 5 min.
 
-Until refresh scheduling lands, `main` connects with the stored Wi-Fi credentials and fetches one forecast for the stored location and timezone on every connection as a smoke check.
-
 Without a stored configuration, `main` boots into setup mode.
 
 ## 5. Runtime and Data Flow
@@ -183,6 +182,17 @@ Without a stored configuration, `main` boots into setup mode.
 6. Refresh the display and continue periodic updates and button handling.
 
 Network operations must not block display updates or user interaction indefinitely. Begin with a simple event-driven application and a bounded network worker; introduce additional concurrency only when needed.
+
+`main` implements this with one event loop on the main thread plus the network worker thread:
+
+- Boot: take the board, seed and load the configuration, and pick the boot mode (`setup::boot_mode`); setup mode is described under Configuration. In normal mode, load the cached forecast (a storage error counts as no cache), send `Started`, draw the first frame, then turn the backlight on per display power.
+- Spawn the network worker for the stored Wi-Fi credentials and request `open_meteo::forecast_url` for the stored location and timezone. If the worker fails to start (logged), networking stays disabled and the screen shows "No Wi-Fi".
+- Every 10 ms: poll the buttons, drain worker events with `try_event`, and send `Tick` once per second. Nothing in the loop waits on the network.
+- Event mapping: outside active hours a short press first only wakes the display; otherwise a short press of A → `ButtonPressed` and of B cycles and saves the brightness level (long presses are unused); `Connected` → `NetworkUp`; `Disconnected` → `NetworkDown`; `TimeSynchronized` → `ClockSynced` with the system time; `Response` → `Event::from_http_response`, or `FetchFailed(Network)` on a transport error.
+- Commands: `Render` → `display::draw_screen` on the panel; `StartFetch` → `NetworkHandle::submit` (a refused request becomes `FetchFailed(Network)`); `PersistForecast` → `Storage::save_forecast`; `ScheduleRefresh` is only logged, since the 1 s `Tick` reaches any due time. Render and persistence errors are logged and do not stop the loop.
+- Display power uses the local hour from `App::wall_clock` and the UTC offset of the current forecast; until both are known the display stays on.
+- `setup::EntryTrigger` watches `Connected`/`Disconnected`; when the stored network keeps failing, `main` requests setup mode and restarts.
+- The cached forecast is not compared with the stored location; the configuration changes only through setup mode, which reboots.
 
 ### Configuration
 
@@ -198,6 +208,13 @@ Users configure Wi-Fi, forecast location, brightness, and active hours through a
 
 `Debug` output of `WifiCredentials` and `Config` shows the password as `<redacted>`.
 
+Display power (`app::display_power`) applies brightness and active hours to the backlight only; forecast refreshes and network recovery continue during inactive hours.
+
+- `display_mode(local_hour, brightness, active_hours, woken)`: `On(brightness)` inside active hours or while the local hour is unknown (clock unsynced or no UTC offset yet); outside them `Dimmed` if woken, else `Off`.
+- `backlight_brightness`: levels 1–5 → 10, 25, 45, 70, 100 %; `Dimmed` → 5 %; `Off` → 0 %.
+- `DisplayPower::press`: while off, a press only wakes the display (`PressOutcome::Woke`) for `WAKE_DURATION_SECONDS` (30 s); while woken, a press is handled normally and restarts the wake.
+- `DisplayPower::cycle_brightness`: 1 → 2 → … → 5 → 1. The caller saves `Config::with_brightness`; `Storage` skips unchanged writes. While dimmed, the new level applies from the next active period.
+
 #### Build-time defaults (development only)
 
 An optional `config.toml` in the repository root (gitignored; template: `config.example.toml`) seeds NVS on first boot.
@@ -207,7 +224,7 @@ An optional `config.toml` in the repository root (gitignored; template: `config.
 - Building with the file prints a Cargo warning: the Wi-Fi password is in the image in plaintext; do not distribute such builds.
 - At boot, `config::seed::seed_storage` runs only in builds with the file. It keeps any stored configuration entry, even one it cannot read (e.g. a newer format version); otherwise it parses and validates the file and saves it. To re-seed, erase NVS.
 - Unknown, missing, or mistyped fields and invalid values are rejected; nothing is stored and the device enters setup mode. `SeedError` never contains values from the file (TOML parser messages are dropped because they quote the input).
-- With no stored configuration after seeding, the device enters setup mode (REC-19; until then `main` logs and stops).
+- With no stored configuration after seeding, the device enters setup mode (REC-19; until then `main` logs a warning, keeps networking disabled, and shows "No Wi-Fi").
 
 ### Persistence
 
