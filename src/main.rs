@@ -7,6 +7,8 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(target_os = "espidf")]
 mod device {
+    use std::sync::mpsc::{self, RecvTimeoutError};
+    use std::sync::{Arc, Mutex};
     use std::thread;
     use std::time::{Duration, Instant};
 
@@ -22,6 +24,7 @@ mod device {
     use weather_stick::board::Board;
     use weather_stick::display::setup::{draw_setup, SetupInfo};
     use weather_stick::display::test_pattern::draw_test_pattern;
+    use weather_stick::network::setup_server::{PageEvent, SetupServer};
     use weather_stick::network::softap::SoftAp;
     use weather_stick::network::wifi::WifiCredentials;
     use weather_stick::network::worker::{self, NetworkEvent, NetworkHandle, NetworkRequest};
@@ -35,6 +38,8 @@ mod device {
 
     /// How often setup mode checks for associated stations and the timeout.
     const SETUP_POLL_INTERVAL: Duration = Duration::from_secs(1);
+    /// Pause between the last setup page reply and the restart.
+    const SETUP_EXIT_DELAY: Duration = Duration::from_secs(1);
     /// Pause before restarting after a fatal error, so a persistent failure
     /// does not turn into a tight reboot loop.
     const ERROR_RESTART_DELAY: Duration = Duration::from_secs(10);
@@ -74,7 +79,7 @@ mod device {
         let mode = boot_mode(config.is_some(), setup_requested);
         match (mode, config) {
             (BootMode::Setup(reason), _) => {
-                run_setup(&mut board, modem, sysloop, reason, booted_at)
+                run_setup(&mut board, storage, modem, sysloop, reason, booted_at)
             }
             (BootMode::Normal, Some(config)) => {
                 // Never logged.
@@ -187,6 +192,7 @@ mod device {
 
     fn run_setup(
         board: &mut Board,
+        storage: Storage<NvsStore>,
         modem: Modem,
         sysloop: EspSystemEventLoop,
         reason: EntryReason,
@@ -208,13 +214,21 @@ mod device {
 
         let uptime = || Uptime::from_seconds(booted_at.elapsed().as_secs());
         let mut session = SetupSession::new(uptime());
+        let (page_events, page_rx) = mpsc::channel();
+        let _server = SetupServer::start(Arc::new(Mutex::new(storage)), page_events)?;
         let exit = loop {
-            thread::sleep(SETUP_POLL_INTERVAL);
-            let event = match ap.station_count() {
-                Ok(count) => SessionEvent::StationCount(count),
-                Err(e) => {
-                    log::warn!("cannot read SoftAP stations: {e:#}");
-                    SessionEvent::Tick
+            let event = match page_rx.recv_timeout(SETUP_POLL_INTERVAL) {
+                Ok(PageEvent::Activity) => SessionEvent::Activity,
+                Ok(PageEvent::Saved) => SessionEvent::Saved,
+                Err(RecvTimeoutError::Timeout) => match ap.station_count() {
+                    Ok(count) => SessionEvent::StationCount(count),
+                    Err(e) => {
+                        log::warn!("cannot read SoftAP stations: {e:#}");
+                        SessionEvent::Tick
+                    }
+                },
+                Err(RecvTimeoutError::Disconnected) => {
+                    anyhow::bail!("setup page server stopped")
                 }
             };
             if let Some(exit) = session.handle(event, uptime()) {
@@ -222,6 +236,9 @@ mod device {
             }
         };
         log::info!("leaving setup mode ({exit:?}); restarting");
+        // Let the browser receive the "Settings saved" page before the
+        // SoftAP goes down.
+        thread::sleep(SETUP_EXIT_DELAY);
         restart()
     }
 

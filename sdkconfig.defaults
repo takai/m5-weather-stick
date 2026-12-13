@@ -7,3 +7,7 @@ CONFIG_FREERTOS_HZ=1000
 # sleep (both are ESP-IDF defaults; stated here so they stay off).
 # CONFIG_PM_ENABLE is not set
 # CONFIG_FREERTOS_USE_TICKLESS_IDLE is not set
+
+# Setup page: phone browsers send more request header bytes than the default
+# 512, which esp_http_server rejects with 431.
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024

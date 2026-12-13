@@ -9,6 +9,8 @@ pub mod backoff;
 #[cfg(target_os = "espidf")]
 pub mod http;
 #[cfg(target_os = "espidf")]
+pub mod setup_server;
+#[cfg(target_os = "espidf")]
 pub mod softap;
 #[cfg(target_os = "espidf")]
 pub mod wifi;
