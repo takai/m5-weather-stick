@@ -7,6 +7,7 @@
 //! | [ic]   [ic]   [ic]   [ic]   [ic]  [ic]  |
 //! |  5°     6°     8°    10°    11°   11°   |
 //! | 10%    20%    40%    60%    40%   20%   |
+//! | (o) 3h ago                              |
 //! +----------------------------------------+
 //! ```
 
@@ -15,12 +16,15 @@ use embedded_graphics::mono_font::MonoTextStyle;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 
-use super::{draw_centered, icon, temperature_text, BACKGROUND, PRECIPITATION_COLOR, TEXT};
+use super::{draw_centered, icon, status, temperature_text, BACKGROUND, PRECIPITATION_COLOR, TEXT};
+use crate::app::UnavailableReason;
+use crate::weather::freshness::{RetrievedForecast, Timestamp};
 use crate::weather::model::HourlyForecast;
 
 /// Screen regions. Column `i` shows the `i`-th hour; each element is drawn
 /// entirely inside its region, regions lie inside their column, and columns
-/// are disjoint and on screen.
+/// are disjoint and on screen. Rows end above
+/// [`crate::display::status::layout::INDICATOR`].
 pub mod layout {
     use embedded_graphics::geometry::{Point, Size};
     use embedded_graphics::primitives::Rectangle;
@@ -43,26 +47,26 @@ pub mod layout {
 
     /// Time of day, e.g. "09:00".
     pub const fn time(index: usize) -> Rectangle {
-        row(index, 10, 13)
+        row(index, 6, 13)
     }
 
     /// Condition icon.
     pub const fn icon(index: usize) -> Rectangle {
         let inset = (WIDTH - SMALL_SIZE) as i32 / 2;
         Rectangle::new(
-            Point::new(left(index) + inset, 32),
+            Point::new(left(index) + inset, 26),
             Size::new_equal(SMALL_SIZE),
         )
     }
 
     /// Temperature.
     pub const fn temperature(index: usize) -> Rectangle {
-        row(index, 74, 15)
+        row(index, 66, 15)
     }
 
     /// Precipitation probability.
     pub const fn precipitation(index: usize) -> Rectangle {
-        row(index, 100, 13)
+        row(index, 90, 13)
     }
 
     const fn left(index: usize) -> i32 {
@@ -76,6 +80,28 @@ pub mod layout {
 
 /// Temperatures are clamped to two digits ("-99°") so they fit a column.
 const MAX_DISPLAY_MAGNITUDE: f32 = 99.0;
+
+/// Clears `target` and draws the hours from the current local hour at `now`
+/// with the freshness indicator, or the unavailable screen with `reason`
+/// when there is no valid forecast or no hour left in it.
+pub fn draw_hourly_screen<D>(
+    target: &mut D,
+    forecast: Option<&RetrievedForecast>,
+    now: Option<Timestamp>,
+    reason: UnavailableReason,
+) -> Result<(), D::Error>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
+    status::draw_forecast_screen(
+        target,
+        forecast,
+        now,
+        reason,
+        |forecast| Some(forecast.upcoming_hours(now, layout::COLUMNS)).filter(|h| !h.is_empty()),
+        draw_hourly,
+    )
+}
 
 /// Clears `target` and draws the first [`layout::COLUMNS`] entries of
 /// `hours`. Columns without an entry stay blank.

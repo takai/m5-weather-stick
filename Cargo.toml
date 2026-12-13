@@ -38,6 +38,7 @@ toml = { version = "1", default-features = false, features = ["parse", "serde"] 
 esp-idf-svc = "0.51"
 esp-idf-hal = "0.45"
 log = "0.4"
+mipidsi = "0.9"
 
 [build-dependencies]
 # `espidf` is required by build.rs; on the device it is also enabled through

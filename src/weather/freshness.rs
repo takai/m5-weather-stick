@@ -154,6 +154,15 @@ impl RetrievedForecast {
             .find(|day| day.date() == today)
     }
 
+    /// Up to `count` daily entries starting with the current local date.
+    pub fn upcoming_days(&self, now: Option<Timestamp>, count: usize) -> &[DailyForecast] {
+        let today = self.local_now(now).date();
+        let days = self.snapshot.weekly().days();
+        let start = days.partition_point(|day| day.date() < today);
+        let end = start.saturating_add(count).min(days.len());
+        &days[start..end]
+    }
+
     /// Up to `count` hourly entries starting with the current local hour.
     pub fn upcoming_hours(&self, now: Option<Timestamp>, count: usize) -> &[HourlyForecast] {
         let now = self.local_now(now);

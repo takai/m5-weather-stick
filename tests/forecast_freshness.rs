@@ -341,6 +341,44 @@ fn today_falls_back_to_retrieval_time_when_clock_is_unknown() {
     assert_eq!(forecast.today(None).unwrap().date(), date(2026, 12, 13));
 }
 
+// Upcoming days
+
+fn dates(days: &[DailyForecast]) -> Vec<Date> {
+    days.iter().map(DailyForecast::date).collect()
+}
+
+#[test]
+fn upcoming_days_start_at_the_local_date() {
+    let forecast = tokyo_forecast();
+    // 2026-12-12T15:00:00Z is already the 13th in Tokyo.
+    let days = forecast.upcoming_days(Some(ts(DEC_12_UTC + 15 * HOUR)), 7);
+    assert_eq!(dates(days), [date(2026, 12, 13), date(2026, 12, 14)]);
+}
+
+#[test]
+fn upcoming_days_are_limited_to_count() {
+    let forecast = tokyo_forecast();
+    let days = forecast.upcoming_days(Some(ts(DEC_12_UTC)), 2);
+    assert_eq!(dates(days), [date(2026, 12, 12), date(2026, 12, 13)]);
+}
+
+#[test]
+fn upcoming_days_are_empty_after_the_last_day() {
+    let forecast = tokyo_forecast();
+    assert!(forecast
+        .upcoming_days(Some(ts(DEC_12_UTC + 63 * HOUR)), 7)
+        .is_empty());
+}
+
+#[test]
+fn upcoming_days_fall_back_to_retrieval_time_when_clock_is_unknown() {
+    let forecast = RetrievedForecast::new(tokyo_snapshot(), ts(DEC_12_UTC + 15 * HOUR));
+    assert_eq!(
+        dates(forecast.upcoming_days(None, 7))[0],
+        date(2026, 12, 13)
+    );
+}
+
 // Upcoming hours
 
 #[test]
