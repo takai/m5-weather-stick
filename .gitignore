@@ -1,2 +1,4 @@
 /target
 /.embuild
+# Development-only build-time configuration; contains Wi-Fi credentials.
+/config.toml

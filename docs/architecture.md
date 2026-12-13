@@ -110,7 +110,8 @@ Constructors enforce invariants and return `ModelError` on violation:
 - Success replaces, persists, and renders the forecast; next fetch after `REFRESH_INTERVAL_SECONDS` (30 min).
 - Failure (network or invalid response) keeps the last valid forecast; retry after 30 s, doubling per consecutive failure, capped at 15 min (`retry_delay_seconds`). Success resets the backoff.
 - `ButtonPressed` cycles daily → hourly → weekly and renders.
-- Any event re-renders when the freshness or the forecast's local hour changes, so labels and hourly entries stay current.
+- Any event re-renders when the freshness or the forecast's local hour changes, so labels and hourly entries stay current. It also re-renders when an outdated forecast's age reaches a new whole hour, and when the unavailable reason changes while the current screen shows no forecast (no valid forecast, or no entries left for that screen).
+- `unavailable_reason()`, checked in order: `NoWifi` (network down), `NoTimeSync` (clock not synced), `FetchFailed` (at least one consecutive failure), `Fetching`.
 
 ### Presentation
 
@@ -124,6 +125,15 @@ Constructors enforce invariants and return `ModelError` on violation:
 - Condition icons (`display::icon`) are drawn on a 64×64 grid; compact screens reuse them at 32×32 by downsampling.
 - Temperatures are rounded to whole degrees and clamped to −999…999 on the daily screen and −99…99 on the hourly and weekly screens, so any value fits in its region.
 - Each screen's `layout` module defines disjoint on-screen regions; host tests render into a framebuffer and assert nothing is drawn off screen or outside those regions.
+- Forecast status (`display::status`), shared by every forecast screen:
+  - `View::new(forecast, now)`: `Unavailable` without a forecast or past its validity; otherwise `Forecast` with an `Indicator` — `Outdated { age_seconds }`, `Unknown` (clock not synced), or none when current.
+  - `draw_indicator` draws a clock icon and the age ("45m ago", "3h ago" under two days, "2d ago", capped at 99 d) or "Age unknown" in `status::layout::INDICATOR` (bottom left). Every screen's regions stay clear of it; hourly and weekly rows end above it.
+  - `draw_unavailable` replaces the screen with a crossed-out cloud, "No forecast", and the reason: "No Wi-Fi", "Waiting for time sync", "Weather service error", or "Fetching forecast".
+- Screen entry points take `(forecast, now, reason)` and apply the status: content plus indicator, or the unavailable screen.
+  - `daily::draw_daily_screen`: `RetrievedForecast::today`.
+  - `hourly::draw_hourly_screen`: `RetrievedForecast::upcoming_hours` from the current local hour.
+  - `weekly::draw_weekly_screen`: `RetrievedForecast::upcoming_days` from the current local date.
+  - Each shows the unavailable screen when its selection is empty (e.g. hourly entries ended while daily entries remain valid).
 - Test pattern (`display::test_pattern::draw_test_pattern`) for hardware checks: 1-px white frame (panel offset), red/green/blue/yellow markers at top-left/top-right/bottom-left/bottom-right (rotation, mirroring), red-green-blue-cyan-yellow-white bars (color order, inversion), and a text label.
 
 ### Board
@@ -159,7 +169,9 @@ Backoff (`network::backoff`, platform-independent, host-tested):
 - `Backoff` counts consecutive failures; `record_success` resets to the initial delay.
 - Wi-Fi reconnection uses 2 s doubling up to 5 min.
 
-Until stored configuration lands (REC-17, REC-18), `main` reads development credentials from the build-time variables `WEATHER_STICK_WIFI_SSID` and `WEATHER_STICK_WIFI_PASSWORD` (networking is disabled if unset) and fetches one St. John's forecast on every connection as a smoke check. Credentials are compiled into the image; never log them, and do not distribute such builds.
+Until refresh scheduling lands, `main` connects with the stored Wi-Fi credentials and fetches one forecast for the stored location and timezone on every connection as a smoke check.
+
+Without a stored configuration, `main` boots into setup mode.
 
 ## 5. Runtime and Data Flow
 
@@ -193,16 +205,43 @@ Display power (`app::display_power`) applies brightness and active hours to the 
 - `DisplayPower::press`: while off, a press only wakes the display (`PressOutcome::Woke`) for `WAKE_DURATION_SECONDS` (30 s); while woken, a press is handled normally and restarts the wake.
 - `DisplayPower::cycle_brightness`: 1 → 2 → … → 5 → 1. The caller saves `Config::with_brightness`; `Storage` skips unchanged writes. While dimmed, the new level applies from the next active period.
 
+#### Build-time defaults (development only)
+
+An optional `config.toml` in the repository root (gitignored; template: `config.example.toml`) seeds NVS on first boot.
+
+- For the device target, `build.rs` sets `cfg(weather_stick_seed)` and `WEATHER_STICK_SEED_PATH` only when the file exists; `main` embeds it with `include_str!`. Builds without the file, including CI, contain no seed.
+- While the file is absent, each firmware build recompiles the crate (a few seconds) so that creating the file is noticed. Host builds ignore the file.
+- Building with the file prints a Cargo warning: the Wi-Fi password is in the image in plaintext; do not distribute such builds.
+- At boot, `config::seed::seed_storage` runs only in builds with the file. It keeps any stored configuration entry, even one it cannot read (e.g. a newer format version); otherwise it parses and validates the file and saves it. To re-seed, erase NVS.
+- Unknown, missing, or mistyped fields and invalid values are rejected; nothing is stored and the device enters setup mode. `SeedError` never contains values from the file (TOML parser messages are dropped because they quote the input).
+- With no stored configuration after seeding, the device enters setup mode (REC-19; until then `main` logs and stops).
+
 ### Persistence
 
 `storage::Storage` loads and saves the configuration and the last valid forecast on top of a `KeyValueStore` (byte blobs by key). The logic is host-tested with `storage::MemoryStore`; `storage::nvs::NvsStore` stores blobs in NVS namespace `weather_stick` (device only).
 
-- Keys: `config`, `forecast`.
+- Keys: `config`, `forecast`, `setup_request` (one-shot setup-mode request; see Setup Mode).
 - Encoding: JSON envelope `{"version": 1, "data": ...}` (`storage::FORMAT_VERSION`). The forecast stores its retrieval time; validity is recomputed on load.
 - Data that is not valid JSON, has another format version, or violates a domain invariant loads as `None`; only backend failures are errors. The next save overwrites it. Bump `FORMAT_VERSION` on any incompatible encoding change.
 - Saves compare with the stored bytes and write only on change; they return whether a write happened. A newly fetched forecast always differs (new retrieval time), so each successful fetch writes once (~3 KB).
 - `load_forecast` does not check the cached forecast against the current configuration; callers compare its location and timezone after a configuration change.
 - The Wi-Fi password is stored in plaintext in NVS (flash encryption is not enabled).
+
+### Setup Mode
+
+Entry/exit logic lives in `setup` (platform-independent, host-tested); `network::softap` runs the access point (device only).
+
+- Boot (`setup::boot_mode`): setup mode when no configuration is stored (and no build-time credentials), or when a setup request is pending; otherwise normal operation.
+- Runtime triggers (`setup::EntryTrigger`):
+  - `CONNECT_RETRY_BUDGET` (5) consecutive failed connection attempts before the first successful connection since boot (at most ~3 min with the worker's timeouts and backoff). Later outages of a known-good network never enter setup mode, so the cached forecast stays on screen.
+  - A button hold of at least `LONG_PRESS` (3 s). Not wired yet: `board::Buttons` reports a single `LongPress` after 1 s but not the hold duration, so `main` does not feed `TriggerEvent::ButtonHeld` yet.
+- A runtime trigger writes the `setup_request` key and reboots; the next boot takes (clears) it and enters setup mode. Setup mode therefore always starts with the modem unused.
+- SoftAP: WPA2-Personal, channel 1, at most 2 stations. SSID `WeatherStick-XXXX` (last two SoftAP MAC bytes in hex). The Wi-Fi driver gets no NVS partition, so the AP configuration is not persisted.
+- Passphrase (`setup::Passphrase`): 12 characters from 31 unambiguous lowercase letters and digits (~59 bits), generated per session from `esp_random` with the SAR ADC entropy source enabled (RF is still off) and rejection sampling for uniformity. `Debug` redacts it; it is never logged.
+- Session (`setup::SetupSession`): ends after `INACTIVITY_TIMEOUT_SECONDS` (10 min) without activity, or immediately after a successful save; the device then reboots. Activity is a station joining the SoftAP (station count polled every 1 s and rising); an idle associated station does not keep the session open. The setup page (REC-20) will also report requests (`Activity`) and `Saved`.
+- Release builds strip `debug`/`trace` logs (`log` feature `release_max_level_info`) because esp-idf-svc logs Wi-Fi configurations, passwords included, at debug level.
+- Any fatal error in `main` (normal or setup mode) is logged and followed by a restart after 10 s.
+- Setup screen (`display::setup::draw_setup`): title, then SSID, passphrase, and page URL (`http://<SoftAP IP>`) with captions, centered; values longer than their region are clipped. `main` draws it at full brightness in setup mode; logs show the SSID and URL only.
 
 ## 6. Reliability and Security
 
@@ -251,8 +290,8 @@ Expose consistent `mise run build`, `mise run flash`, `mise run monitor`, `mise 
 
 A single package with a library and a binary, split by `cfg` gating rather than separate crates:
 
-- `src/lib.rs` (`weather_stick`) holds all modules. `app`, `config`, `weather`, `display`, and `storage` are platform-independent and compile on every target.
-- `board`, `network`, and `storage` compile everywhere but gate their ESP-IDF parts: `board::m5sticks3` (host keeps `board::button`, `board::backlight`), `network::{wifi, http, worker}` (host keeps `network::backoff`), and `storage::nvs`.
+- `src/lib.rs` (`weather_stick`) holds all modules. `app`, `config`, `setup`, `weather`, `display`, and `storage` are platform-independent and compile on every target.
+- `board`, `network`, and `storage` compile everywhere but gate their ESP-IDF parts: `board::m5sticks3` (host keeps `board::button`, `board::backlight`), `network::{wifi, softap, http, worker}` (host keeps `network::backoff`), and `storage::nvs`.
 - `esp-idf-svc` and `esp-idf-hal` are target-specific dependencies, so host builds never compile ESP-IDF.
 - `build.rs` emits ESP-IDF link settings only for the device target.
 - `src/main.rs` is the firmware entry point; on the host it exits with an error.

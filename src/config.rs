@@ -3,6 +3,8 @@
 //! Every field is validated on construction, so any [`Config`] that exists is
 //! usable. The Wi-Fi password never appears in `Debug` output or in errors.
 
+pub mod seed;
+
 use std::fmt;
 
 use crate::weather::model::Location;
