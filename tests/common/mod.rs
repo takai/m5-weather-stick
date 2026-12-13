@@ -1,4 +1,5 @@
-//! Shared helpers for host-side screen tests.
+//! Shared helpers for screen tests: a screen-sized in-memory framebuffer and
+//! layout assertions.
 
 #![allow(dead_code)]
 
@@ -12,7 +13,7 @@ use weather_stick::display::{BACKGROUND, SCREEN_SIZE};
 /// Screen-sized framebuffer that records draws outside the screen instead of
 /// discarding them.
 pub struct Framebuffer {
-    pub pixels: Vec<Rgb565>,
+    pixels: Vec<Rgb565>,
     pub out_of_bounds: Vec<Point>,
 }
 
@@ -30,9 +31,7 @@ impl Framebuffer {
     }
 
     pub fn points(&self) -> impl Iterator<Item = (Point, Rgb565)> + '_ {
-        Rectangle::new(Point::zero(), SCREEN_SIZE)
-            .points()
-            .map(|p| (p, self.pixel(p)))
+        screen().points().map(|p| (p, self.pixel(p)))
     }
 
     pub fn drawn_points(&self) -> impl Iterator<Item = Point> + '_ {
@@ -45,23 +44,19 @@ impl Framebuffer {
         self.drawn_points().filter(|p| area.contains(*p)).count()
     }
 
-    /// Pixels inside `area`, row by row.
-    pub fn region(&self, area: &Rectangle) -> Vec<Rgb565> {
+    /// Pixels of `area`, row by row.
+    pub fn area_pixels(&self, area: &Rectangle) -> Vec<Rgb565> {
         area.points().map(|p| self.pixel(p)).collect()
     }
 
-    /// Asserts nothing was drawn off screen and the screen was fully cleared.
-    pub fn assert_on_screen_and_cleared(&self, case: &str) {
-        assert!(
-            self.out_of_bounds.is_empty(),
-            "{case}: drew {} pixels off screen, first at {:?}",
-            self.out_of_bounds.len(),
-            self.out_of_bounds.first()
-        );
-        assert!(
-            self.points().all(|(_, c)| c != Rgb565::MAGENTA),
-            "{case}: screen not fully cleared"
-        );
+    /// Bounding box of drawn pixels inside `area`.
+    pub fn ink_bounds(&self, area: &Rectangle) -> Rectangle {
+        let points: Vec<Point> = self.drawn_points().filter(|p| area.contains(*p)).collect();
+        let min_x = points.iter().map(|p| p.x).min().unwrap();
+        let max_x = points.iter().map(|p| p.x).max().unwrap();
+        let min_y = points.iter().map(|p| p.y).min().unwrap();
+        let max_y = points.iter().map(|p| p.y).max().unwrap();
+        Rectangle::with_corners(Point::new(min_x, min_y), Point::new(max_x, max_y))
     }
 }
 
@@ -79,7 +74,7 @@ impl DrawTarget for Framebuffer {
     where
         I: IntoIterator<Item = Pixel<Self::Color>>,
     {
-        let screen = Rectangle::new(Point::zero(), SCREEN_SIZE);
+        let screen = screen();
         for Pixel(point, color) in pixels {
             if screen.contains(point) {
                 let index = (point.y as u32 * SCREEN_SIZE.width + point.x as u32) as usize;
@@ -92,9 +87,13 @@ impl DrawTarget for Framebuffer {
     }
 }
 
-/// Asserts that regions are on screen and pairwise disjoint.
-pub fn assert_regions_on_screen_and_disjoint(regions: &[(&str, Rectangle)]) {
-    let screen = Rectangle::new(Point::zero(), SCREEN_SIZE);
+pub fn screen() -> Rectangle {
+    Rectangle::new(Point::zero(), SCREEN_SIZE)
+}
+
+/// Asserts that every region is on screen and no two regions overlap.
+pub fn assert_regions_on_screen_and_disjoint(regions: &[(String, Rectangle)]) {
+    let screen = screen();
     for (name, area) in regions {
         assert!(
             screen.contains(area.top_left) && screen.contains(area.bottom_right().unwrap()),
@@ -108,5 +107,36 @@ pub fn assert_regions_on_screen_and_disjoint(regions: &[(&str, Rectangle)]) {
                 "{a_name} overlaps {b_name}"
             );
         }
+    }
+}
+
+/// Asserts that the screen was cleared, nothing was drawn off screen, and
+/// every drawn pixel lies inside one of `regions`.
+pub fn assert_drawn_within(fb: &Framebuffer, regions: &[(String, Rectangle)], case: &str) {
+    assert!(
+        fb.out_of_bounds.is_empty(),
+        "{case}: drew {} pixels off screen, first at {:?}",
+        fb.out_of_bounds.len(),
+        fb.out_of_bounds.first()
+    );
+    assert!(
+        fb.points().all(|(_, c)| c != Rgb565::MAGENTA),
+        "{case}: screen not fully cleared"
+    );
+    if let Some(stray) = fb
+        .drawn_points()
+        .find(|p| !regions.iter().any(|(_, r)| r.contains(*p)))
+    {
+        panic!("{case}: pixel {stray:?} drawn outside every layout region");
+    }
+}
+
+/// Asserts that every one of `regions` has at least one drawn pixel.
+pub fn assert_regions_filled(fb: &Framebuffer, regions: &[(String, Rectangle)], case: &str) {
+    for (name, area) in regions {
+        assert!(
+            fb.drawn_count_in(area) > 0,
+            "{case}: {name} region is empty"
+        );
     }
 }

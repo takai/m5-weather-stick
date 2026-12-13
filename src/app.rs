@@ -154,7 +154,7 @@ struct RenderKey {
     local_hour: Option<(Date, u8)>,
     /// Whole hours since retrieval, only while outdated (the age is shown).
     outdated_age_hours: Option<i64>,
-    /// Only while unavailable (the reason is shown).
+    /// Only while the current screen is unavailable (the reason is shown).
     unavailable_reason: Option<UnavailableReason>,
 }
 
@@ -198,8 +198,7 @@ impl App {
         Freshness::of(self.forecast.as_ref(), self.wall_clock(now))
     }
 
-    /// Reason to show when [`App::freshness`] is
-    /// [`Freshness::Unavailable`].
+    /// Reason to show when the current screen has no forecast to show.
     pub fn unavailable_reason(&self) -> UnavailableReason {
         if !self.network_up {
             UnavailableReason::NoWifi
@@ -313,8 +312,24 @@ impl App {
             freshness,
             local_hour,
             outdated_age_hours,
-            unavailable_reason: (freshness == Freshness::Unavailable)
+            unavailable_reason: self
+                .shows_unavailable(freshness, wall_clock)
                 .then(|| self.unavailable_reason()),
         }
+    }
+
+    /// Whether the current screen shows the unavailable screen: no valid
+    /// forecast, or nothing in it for this screen (mirrors the selection in
+    /// `display::*::draw_*_screen`).
+    fn shows_unavailable(&self, freshness: Freshness, now: Option<Timestamp>) -> bool {
+        let Some(forecast) = self.forecast.as_ref() else {
+            return true;
+        };
+        freshness == Freshness::Unavailable
+            || match self.screen {
+                Screen::Daily => forecast.today(now).is_none(),
+                Screen::Hourly => forecast.upcoming_hours(now, 1).is_empty(),
+                Screen::Weekly => forecast.upcoming_days(now, 1).is_empty(),
+            }
     }
 }

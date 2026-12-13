@@ -406,6 +406,23 @@ fn connectivity_changes_do_not_rerender_an_available_forecast() {
 }
 
 #[test]
+fn screen_without_entries_rerenders_when_reason_changes() {
+    // At 2026-12-13 01:00 Tokyo the hourly entries (12th only) have ended,
+    // so the hourly screen shows the reason while the daily screen does not.
+    let (mut app, _) = online_app(Some(cached()));
+    let later = (16 * HOUR) as u64;
+    app.handle(Event::FetchFailed(FetchFailure::Network), up(0));
+    app.handle(Event::Tick, up(later));
+    assert_eq!(app.freshness(up(later)), Freshness::Outdated);
+    assert_eq!(app.handle(Event::NetworkDown, up(later)), vec![]);
+
+    app.handle(Event::ButtonPressed, up(later));
+    let commands = app.handle(Event::NetworkUp, up(later));
+
+    assert!(commands.contains(&Command::Render(Screen::Hourly)));
+}
+
+#[test]
 fn outdated_forecast_rerenders_when_its_age_reaches_a_new_hour() {
     // Retrieved at 08:30 Tokyo, so age hours change at half past, apart from
     // local hour changes.

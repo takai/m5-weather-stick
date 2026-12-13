@@ -1,15 +1,16 @@
 //! Host tests for outdated, unknown-freshness, and unavailable forecast
-//! states, rendered to an in-memory framebuffer.
+//! states on every forecast screen, rendered to an in-memory framebuffer.
 
 mod common;
 
-use common::{assert_regions_on_screen_and_disjoint, Framebuffer};
+use common::{assert_drawn_within, assert_regions_on_screen_and_disjoint, screen, Framebuffer};
+use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use weather_stick::app::UnavailableReason;
-use weather_stick::display::daily::{self, draw_daily_screen};
 use weather_stick::display::status::{
     self, age_text, draw_indicator, draw_unavailable, Indicator, View,
 };
+use weather_stick::display::{daily, hourly, weekly, BACKGROUND};
 use weather_stick::weather::freshness::{RetrievedForecast, Timestamp};
 use weather_stick::weather::model::{
     Celsius, DailyForecast, Date, ForecastSnapshot, HourlyForecast, LocalDateTime, Location,
@@ -31,7 +32,8 @@ fn date(day: u8) -> Date {
 }
 
 /// Tokyo forecast with daily entries for the 12th..=14th (valid until the
-/// 15th 00:00 local), retrieved at the 12th 09:00 local.
+/// 15th 00:00 local) and hourly entries for the 12th, retrieved at the 12th
+/// 09:00 local.
 fn forecast() -> RetrievedForecast {
     let days = (12..=14)
         .map(|day| {
@@ -65,38 +67,160 @@ fn forecast() -> RetrievedForecast {
     RetrievedForecast::new(snapshot, ts(DEC_12_UTC))
 }
 
-/// Every display state, as (case, forecast, now).
-fn states() -> Vec<(&'static str, Option<RetrievedForecast>, Option<Timestamp>)> {
+#[derive(Debug, Clone, Copy)]
+enum Screen {
+    Daily,
+    Hourly,
+    Weekly,
+}
+
+const SCREENS: [Screen; 3] = [Screen::Daily, Screen::Hourly, Screen::Weekly];
+
+impl Screen {
+    fn render(
+        self,
+        forecast: Option<&RetrievedForecast>,
+        now: Option<Timestamp>,
+        reason: UnavailableReason,
+    ) -> Framebuffer {
+        let mut fb = Framebuffer::new();
+        match self {
+            Screen::Daily => daily::draw_daily_screen(&mut fb, forecast, now, reason),
+            Screen::Hourly => hourly::draw_hourly_screen(&mut fb, forecast, now, reason),
+            Screen::Weekly => weekly::draw_weekly_screen(&mut fb, forecast, now, reason),
+        }
+        .unwrap();
+        fb
+    }
+
+    /// Every content region of the screen.
+    fn regions(self) -> Vec<(String, Rectangle)> {
+        let named = |name: &str, area| (name.to_string(), area);
+        match self {
+            Screen::Daily => vec![
+                named("icon", daily::layout::ICON),
+                named("label", daily::layout::LABEL),
+                named("high", daily::layout::HIGH),
+                named("low", daily::layout::LOW),
+                named("precipitation", daily::layout::PRECIPITATION),
+            ],
+            Screen::Hourly => (0..hourly::layout::COLUMNS)
+                .flat_map(|i| {
+                    [
+                        (format!("time {i}"), hourly::layout::time(i)),
+                        (format!("icon {i}"), hourly::layout::icon(i)),
+                        (format!("temperature {i}"), hourly::layout::temperature(i)),
+                        (
+                            format!("precipitation {i}"),
+                            hourly::layout::precipitation(i),
+                        ),
+                    ]
+                })
+                .collect(),
+            Screen::Weekly => (0..weekly::layout::COLUMNS)
+                .flat_map(|i| {
+                    [
+                        (format!("weekday {i}"), weekly::layout::weekday(i)),
+                        (format!("icon {i}"), weekly::layout::icon(i)),
+                        (format!("high {i}"), weekly::layout::high(i)),
+                        (format!("low {i}"), weekly::layout::low(i)),
+                    ]
+                })
+                .collect(),
+        }
+    }
+
+    /// A region drawn whenever the screen shows a forecast.
+    fn primary_region(self) -> Rectangle {
+        match self {
+            Screen::Daily => daily::layout::HIGH,
+            Screen::Hourly => hourly::layout::temperature(0),
+            Screen::Weekly => weekly::layout::high(0),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Expected {
+    Plain,
+    Indicator,
+    Unavailable,
+}
+
+/// Every display state, as (case, forecast, now, expected on every screen).
+fn states() -> Vec<(
+    &'static str,
+    Option<RetrievedForecast>,
+    Option<Timestamp>,
+    Expected,
+)> {
     vec![
-        ("current", Some(forecast()), Some(ts(DEC_12_UTC + HOUR))),
+        (
+            "current",
+            Some(forecast()),
+            Some(ts(DEC_12_UTC + HOUR)),
+            Expected::Plain,
+        ),
         (
             "outdated",
             Some(forecast()),
             Some(ts(DEC_12_UTC + 5 * HOUR)),
+            Expected::Indicator,
         ),
-        ("unknown", Some(forecast()), None),
-        ("no forecast", None, Some(ts(DEC_12_UTC))),
-        ("no forecast, no clock", None, None),
-        ("expired", Some(forecast()), Some(ts(DEC_12_UTC + 3 * DAY))),
+        ("unknown", Some(forecast()), None, Expected::Indicator),
+        (
+            "no forecast",
+            None,
+            Some(ts(DEC_12_UTC)),
+            Expected::Unavailable,
+        ),
+        ("no forecast, no clock", None, None, Expected::Unavailable),
+        (
+            "expired",
+            Some(forecast()),
+            Some(ts(DEC_12_UTC + 3 * DAY)),
+            Expected::Unavailable,
+        ),
     ]
 }
 
-fn render_daily(
-    forecast: Option<&RetrievedForecast>,
-    now: Option<Timestamp>,
-    reason: UnavailableReason,
-) -> Framebuffer {
+fn render_unavailable(reason: UnavailableReason) -> Framebuffer {
     let mut fb = Framebuffer::new();
-    draw_daily_screen(&mut fb, forecast, now, reason).unwrap();
+    draw_unavailable(&mut fb, reason).unwrap();
     fb
 }
 
-fn unavailable_regions() -> [(&'static str, Rectangle); 3] {
+fn unavailable_regions() -> Vec<(String, Rectangle)> {
     [
         ("icon", status::layout::UNAVAILABLE_ICON),
         ("title", status::layout::UNAVAILABLE_TITLE),
         ("reason", status::layout::UNAVAILABLE_REASON),
     ]
+    .into_iter()
+    .map(|(name, area)| (name.to_string(), area))
+    .collect()
+}
+
+fn indicator_region() -> (String, Rectangle) {
+    ("indicator".to_string(), status::layout::INDICATOR)
+}
+
+fn whole_screen(fb: &Framebuffer) -> Vec<embedded_graphics::pixelcolor::Rgb565> {
+    fb.area_pixels(&screen())
+}
+
+/// Asserts `fb` shows a forecast on `screen` and, exactly when
+/// `with_indicator`, the indicator.
+fn assert_forecast_shown(fb: &Framebuffer, screen: Screen, with_indicator: bool, case: &str) {
+    let mut regions = screen.regions();
+    regions.push(indicator_region());
+    assert_drawn_within(fb, &regions, case);
+    let drawn = fb.drawn_count_in(&status::layout::INDICATOR) > 0;
+    assert_eq!(drawn, with_indicator, "{case}: indicator drawn = {drawn}");
+    assert!(
+        fb.drawn_count_in(&screen.primary_region()) > 0,
+        "{case}: forecast missing"
+    );
 }
 
 // View selection
@@ -177,16 +301,12 @@ fn age_text_uses_largest_whole_unit() {
 // Layout
 
 #[test]
-fn indicator_region_is_disjoint_from_daily_regions() {
-    let regions = [
-        ("indicator", status::layout::INDICATOR),
-        ("icon", daily::layout::ICON),
-        ("label", daily::layout::LABEL),
-        ("high", daily::layout::HIGH),
-        ("low", daily::layout::LOW),
-        ("precipitation", daily::layout::PRECIPITATION),
-    ];
-    assert_regions_on_screen_and_disjoint(&regions);
+fn indicator_region_is_disjoint_from_every_screen_region() {
+    for screen in SCREENS {
+        let mut regions = screen.regions();
+        regions.push(indicator_region());
+        assert_regions_on_screen_and_disjoint(&regions);
+    }
 }
 
 #[test]
@@ -196,32 +316,21 @@ fn unavailable_regions_are_on_screen_and_disjoint() {
 
 // Rendering each freshness state
 
-fn render_unavailable(reason: UnavailableReason) -> Framebuffer {
-    let mut fb = Framebuffer::new();
-    draw_unavailable(&mut fb, reason).unwrap();
-    fb
-}
-
 #[test]
 fn indicator_is_drawn_only_for_outdated_and_unknown_forecasts() {
-    for (case, forecast, now) in states() {
-        let fb = render_daily(forecast.as_ref(), now, UnavailableReason::NoWifi);
-        fb.assert_on_screen_and_cleared(case);
-        let unavailable = matches!(case, "no forecast" | "no forecast, no clock" | "expired");
-        if unavailable {
-            // Exactly the unavailable screen: no indicator, no forecast.
-            assert!(
-                fb.pixels == render_unavailable(UnavailableReason::NoWifi).pixels,
-                "{case}: not the plain unavailable screen"
-            );
-        } else {
-            let expected = matches!(case, "outdated" | "unknown");
-            let drawn = fb.drawn_count_in(&status::layout::INDICATOR) > 0;
-            assert_eq!(drawn, expected, "{case}: indicator drawn = {drawn}");
-            assert!(
-                fb.drawn_count_in(&daily::layout::HIGH) > 0,
-                "{case}: forecast missing"
-            );
+    let unavailable = whole_screen(&render_unavailable(UnavailableReason::NoWifi));
+    for screen in SCREENS {
+        for (case, forecast, now, expected) in states() {
+            let fb = screen.render(forecast.as_ref(), now, UnavailableReason::NoWifi);
+            let case = format!("{screen:?} {case}");
+            match expected {
+                Expected::Unavailable => assert!(
+                    whole_screen(&fb) == unavailable,
+                    "{case}: not the plain unavailable screen"
+                ),
+                Expected::Plain => assert_forecast_shown(&fb, screen, false, &case),
+                Expected::Indicator => assert_forecast_shown(&fb, screen, true, &case),
+            }
         }
     }
 }
@@ -231,21 +340,32 @@ fn forecast_content_is_identical_across_available_states() {
     // The indicator is added on top of the screen; it never changes the
     // forecast itself.
     let f = forecast();
-    let current = render_daily(
-        Some(&f),
-        Some(ts(DEC_12_UTC + HOUR)),
-        UnavailableReason::NoWifi,
-    );
-    for now in [Some(ts(DEC_12_UTC + 5 * HOUR)), None] {
-        let fb = render_daily(Some(&f), now, UnavailableReason::NoWifi);
-        for area in [
-            daily::layout::ICON,
-            daily::layout::LABEL,
-            daily::layout::HIGH,
-            daily::layout::LOW,
-            daily::layout::PRECIPITATION,
-        ] {
-            assert_eq!(fb.region(&area), current.region(&area), "{now:?} {area:?}");
+    for screen in SCREENS {
+        let current = screen.render(
+            Some(&f),
+            Some(ts(DEC_12_UTC + HOUR)),
+            UnavailableReason::NoWifi,
+        );
+        // Same local hour as `current` (10:00), retrieved 5 h earlier.
+        let outdated_forecast =
+            RetrievedForecast::new(f.snapshot().clone(), ts(DEC_12_UTC - 4 * HOUR));
+        let outdated = screen.render(
+            Some(&outdated_forecast),
+            Some(ts(DEC_12_UTC + HOUR)),
+            UnavailableReason::NoWifi,
+        );
+        // Unknown clock falls back to the retrieval time (10:00).
+        let unknown_forecast = RetrievedForecast::new(f.snapshot().clone(), ts(DEC_12_UTC + HOUR));
+        let unknown = screen.render(Some(&unknown_forecast), None, UnavailableReason::NoWifi);
+        for (state, fb) in [("outdated", outdated), ("unknown", unknown)] {
+            assert!(fb.drawn_count_in(&status::layout::INDICATOR) > 0);
+            for (name, area) in screen.regions() {
+                assert_eq!(
+                    fb.area_pixels(&area),
+                    current.area_pixels(&area),
+                    "{screen:?} {state}: {name}"
+                );
+            }
         }
     }
 }
@@ -253,30 +373,66 @@ fn forecast_content_is_identical_across_available_states() {
 #[test]
 fn outdated_and_unknown_indicators_differ() {
     let f = forecast();
-    let outdated = render_daily(
-        Some(&f),
-        Some(ts(DEC_12_UTC + 5 * HOUR)),
-        UnavailableReason::NoWifi,
-    );
-    let unknown = render_daily(Some(&f), None, UnavailableReason::NoWifi);
-    assert_ne!(
-        outdated.region(&status::layout::INDICATOR),
-        unknown.region(&status::layout::INDICATOR)
-    );
+    for screen in SCREENS {
+        let outdated = screen.render(
+            Some(&f),
+            Some(ts(DEC_12_UTC + 5 * HOUR)),
+            UnavailableReason::NoWifi,
+        );
+        let unknown = screen.render(Some(&f), None, UnavailableReason::NoWifi);
+        assert_ne!(
+            outdated.area_pixels(&status::layout::INDICATOR),
+            unknown.area_pixels(&status::layout::INDICATOR),
+            "{screen:?}"
+        );
+    }
 }
 
 #[test]
 fn outdated_indicator_shows_the_age() {
     let f = forecast();
-    let indicator = |hours| {
-        render_daily(
-            Some(&f),
-            Some(ts(DEC_12_UTC + hours * HOUR)),
-            UnavailableReason::NoWifi,
-        )
-        .region(&status::layout::INDICATOR)
-    };
-    assert_ne!(indicator(4), indicator(5));
+    for screen in SCREENS {
+        let indicator = |hours| {
+            screen
+                .render(
+                    Some(&f),
+                    Some(ts(DEC_12_UTC + hours * HOUR)),
+                    UnavailableReason::NoWifi,
+                )
+                .area_pixels(&status::layout::INDICATOR)
+        };
+        assert_ne!(indicator(4), indicator(5), "{screen:?}");
+    }
+}
+
+#[test]
+fn hourly_screen_is_unavailable_when_no_hours_remain() {
+    // 2026-12-13 01:00 in Tokyo: today and the coming days are still
+    // covered, but the hourly entries ended at the 12th 23:00.
+    let f = forecast();
+    let now = Some(ts(DEC_12_UTC + 16 * HOUR));
+    let fb = Screen::Hourly.render(Some(&f), now, UnavailableReason::FetchFailed);
+    assert!(
+        whole_screen(&fb) == whole_screen(&render_unavailable(UnavailableReason::FetchFailed)),
+        "hourly screen without upcoming hours is not the unavailable screen"
+    );
+    for screen in [Screen::Daily, Screen::Weekly] {
+        let fb = screen.render(Some(&f), now, UnavailableReason::FetchFailed);
+        assert_forecast_shown(&fb, screen, true, &format!("{screen:?}"));
+    }
+}
+
+#[test]
+fn weekly_screen_starts_at_the_local_date() {
+    // 2026-12-13 01:00 in Tokyo: the 12th is no longer shown.
+    let f = forecast();
+    let today = Screen::Weekly.render(
+        Some(&f),
+        Some(ts(DEC_12_UTC + 16 * HOUR)),
+        UnavailableReason::NoWifi,
+    );
+    assert!(today.drawn_count_in(&weekly::layout::high(1)) > 0);
+    assert_eq!(today.drawn_count_in(&weekly::layout::high(2)), 0);
 }
 
 #[test]
@@ -291,14 +447,9 @@ fn widest_indicators_fit_their_region() {
         },
     ] {
         let mut fb = Framebuffer::new();
-        fb.pixels.fill(weather_stick::display::BACKGROUND);
+        fb.clear(BACKGROUND).unwrap();
         draw_indicator(&mut fb, indicator).unwrap();
-        let case = format!("{indicator:?}");
-        assert!(fb.out_of_bounds.is_empty(), "{case}: off screen");
-        let stray = fb
-            .drawn_points()
-            .find(|p| !status::layout::INDICATOR.contains(*p));
-        assert_eq!(stray, None, "{case}: drawn outside indicator region");
+        assert_drawn_within(&fb, &[indicator_region()], &format!("{indicator:?}"));
     }
 }
 
@@ -308,23 +459,17 @@ fn unavailable_reasons_render_distinctly_within_regions() {
     let screens: Vec<Framebuffer> = reasons.iter().map(|&r| render_unavailable(r)).collect();
     for (reason, fb) in reasons.iter().zip(&screens) {
         let case = format!("{reason:?}");
-        fb.assert_on_screen_and_cleared(&case);
+        assert_drawn_within(fb, &unavailable_regions(), &case);
         for (name, area) in unavailable_regions() {
             assert!(fb.drawn_count_in(&area) > 0, "{case}: {name} is empty");
-        }
-        if let Some(stray) = fb
-            .drawn_points()
-            .find(|p| !unavailable_regions().iter().any(|(_, r)| r.contains(*p)))
-        {
-            panic!("{case}: pixel {stray:?} drawn outside every region");
         }
     }
     let area = status::layout::UNAVAILABLE_REASON;
     for (i, a) in screens.iter().enumerate() {
         for (j, b) in screens.iter().enumerate().skip(i + 1) {
             assert_ne!(
-                a.region(&area),
-                b.region(&area),
+                a.area_pixels(&area),
+                b.area_pixels(&area),
                 "{:?} and {:?} share a reason",
                 reasons[i],
                 reasons[j]
@@ -334,9 +479,15 @@ fn unavailable_reasons_render_distinctly_within_regions() {
 }
 
 #[test]
-fn unavailable_daily_screen_shows_the_given_reason() {
-    let no_wifi = render_daily(None, None, UnavailableReason::NoWifi);
-    let failed = render_daily(None, None, UnavailableReason::FetchFailed);
+fn unavailable_screens_show_the_given_reason() {
     let area = status::layout::UNAVAILABLE_REASON;
-    assert_ne!(no_wifi.region(&area), failed.region(&area));
+    for screen in SCREENS {
+        let no_wifi = screen.render(None, None, UnavailableReason::NoWifi);
+        let failed = screen.render(None, None, UnavailableReason::FetchFailed);
+        assert_ne!(
+            no_wifi.area_pixels(&area),
+            failed.area_pixels(&area),
+            "{screen:?}"
+        );
+    }
 }

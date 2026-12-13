@@ -2,7 +2,7 @@
 
 use weather_stick::weather::model::{
     Celsius, DailyForecast, Date, ForecastSnapshot, HourlyForecast, LocalDateTime, Location,
-    ModelError, Probability, Timezone, WeatherCondition, WeeklyForecast,
+    ModelError, Probability, Timezone, WeatherCondition, Weekday, WeeklyForecast,
 };
 
 fn date(year: u16, month: u8, day: u8) -> Date {
@@ -330,4 +330,22 @@ fn errors_have_readable_messages() {
         ModelError::HighBelowLow.to_string(),
         "high temperature is below low temperature"
     );
+}
+
+#[test]
+fn date_reports_day_of_week() {
+    let cases = [
+        (date(2026, 12, 13), Weekday::Sunday),
+        (date(2026, 12, 14), Weekday::Monday),
+        (date(2026, 12, 19), Weekday::Saturday),
+        (date(2000, 1, 1), Weekday::Saturday),
+        (date(2024, 2, 29), Weekday::Thursday),
+        (date(2100, 3, 1), Weekday::Monday),
+        (date(1970, 1, 1), Weekday::Thursday),
+        (date(0, 1, 1), Weekday::Saturday),
+        (date(9999, 12, 31), Weekday::Friday),
+    ];
+    for (date, expected) in cases {
+        assert_eq!(date.weekday(), expected, "{date:?}");
+    }
 }

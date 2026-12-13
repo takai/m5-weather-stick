@@ -159,6 +159,45 @@ impl Date {
     pub fn day(self) -> u8 {
         self.day
     }
+
+    /// Day of the week in the proleptic Gregorian calendar.
+    pub fn weekday(self) -> Weekday {
+        // Sakamoto's method; 0 is Sunday. Weekdays repeat every 400 years, so
+        // shifting by one cycle keeps January and February of year 0 from
+        // underflowing.
+        const MONTH_OFFSETS: [u32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+        let year = u32::from(self.year) + 400 - u32::from(self.month < 3);
+        let index = (year + year / 4 - year / 100
+            + year / 400
+            + MONTH_OFFSETS[usize::from(self.month - 1)]
+            + u32::from(self.day))
+            % 7;
+        Weekday::FROM_SUNDAY[index as usize]
+    }
+}
+
+/// Day of the week.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Weekday {
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+    Sunday,
+}
+
+impl Weekday {
+    const FROM_SUNDAY: [Self; 7] = [
+        Self::Sunday,
+        Self::Monday,
+        Self::Tuesday,
+        Self::Wednesday,
+        Self::Thursday,
+        Self::Friday,
+        Self::Saturday,
+    ];
 }
 
 fn is_leap_year(year: u16) -> bool {

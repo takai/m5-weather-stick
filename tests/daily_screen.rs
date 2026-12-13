@@ -3,7 +3,9 @@
 
 mod common;
 
-use common::{assert_regions_on_screen_and_disjoint, Framebuffer};
+use common::{
+    assert_drawn_within, assert_regions_filled, assert_regions_on_screen_and_disjoint, Framebuffer,
+};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
@@ -28,7 +30,7 @@ fn render(forecast: &DailyForecast) -> Framebuffer {
     fb
 }
 
-fn regions() -> [(&'static str, Rectangle); 5] {
+fn regions() -> Vec<(String, Rectangle)> {
     [
         ("icon", layout::ICON),
         ("label", layout::LABEL),
@@ -36,33 +38,16 @@ fn regions() -> [(&'static str, Rectangle); 5] {
         ("low", layout::LOW),
         ("precipitation", layout::PRECIPITATION),
     ]
+    .into_iter()
+    .map(|(name, area)| (name.to_string(), area))
+    .collect()
 }
 
 /// Asserts the screen invariants that must hold for any forecast.
 fn assert_fits(fb: &Framebuffer, case: &str) {
-    fb.assert_on_screen_and_cleared(case);
-    if let Some(stray) = fb
-        .drawn_points()
-        .find(|p| !regions().iter().any(|(_, r)| r.contains(*p)))
-    {
-        panic!("{case}: pixel {stray:?} drawn outside every layout region");
-    }
-    for (name, area) in regions() {
-        assert!(
-            fb.drawn_count_in(&area) > 0,
-            "{case}: {name} region is empty"
-        );
-    }
-}
-
-/// Bounding box of drawn pixels inside `area`.
-fn ink_bounds(fb: &Framebuffer, area: &Rectangle) -> Rectangle {
-    let points: Vec<Point> = fb.drawn_points().filter(|p| area.contains(*p)).collect();
-    let min_x = points.iter().map(|p| p.x).min().unwrap();
-    let max_x = points.iter().map(|p| p.x).max().unwrap();
-    let min_y = points.iter().map(|p| p.y).min().unwrap();
-    let max_y = points.iter().map(|p| p.y).max().unwrap();
-    Rectangle::with_corners(Point::new(min_x, min_y), Point::new(max_x, max_y))
+    let regions = regions();
+    assert_drawn_within(fb, &regions, case);
+    assert_regions_filled(fb, &regions, case);
 }
 
 #[test]
@@ -93,10 +78,7 @@ fn every_condition_has_an_icon_and_label_that_fit() {
 fn conditions_render_distinct_icons() {
     let icons: Vec<Vec<Rgb565>> = WeatherCondition::ALL
         .iter()
-        .map(|&c| {
-            let fb = render(&forecast(c, 20.0, 10.0, 30));
-            layout::ICON.points().map(|p| fb.pixel(p)).collect()
-        })
+        .map(|&c| render(&forecast(c, 20.0, 10.0, 30)).area_pixels(&layout::ICON))
         .collect();
     for (i, a) in icons.iter().enumerate() {
         for (j, b) in icons.iter().enumerate().skip(i + 1) {
@@ -133,7 +115,7 @@ fn wider_values_take_more_width() {
     let wide = render(&forecast(WeatherCondition::Clear, 100.0, -10.0, 100));
     for area in [layout::HIGH, layout::LOW, layout::PRECIPITATION] {
         assert!(
-            ink_bounds(&wide, &area).size.width > ink_bounds(&narrow, &area).size.width,
+            wide.ink_bounds(&area).size.width > narrow.ink_bounds(&area).size.width,
             "value in {area:?} did not grow"
         );
     }
@@ -144,9 +126,11 @@ fn temperatures_round_to_nearest_degree() {
     let a = render(&forecast(WeatherCondition::Clear, 12.4, -0.4, 10));
     let b = render(&forecast(WeatherCondition::Clear, 12.0, 0.0, 10));
     for area in [layout::HIGH, layout::LOW] {
-        let pa: Vec<Rgb565> = area.points().map(|p| a.pixel(p)).collect();
-        let pb: Vec<Rgb565> = area.points().map(|p| b.pixel(p)).collect();
-        assert_eq!(pa, pb, "rounding differs in {area:?}");
+        assert_eq!(
+            a.area_pixels(&area),
+            b.area_pixels(&area),
+            "rounding differs in {area:?}"
+        );
     }
 }
 
@@ -155,8 +139,10 @@ fn different_values_render_differently() {
     let a = render(&forecast(WeatherCondition::Clear, 21.0, 3.0, 10));
     let b = render(&forecast(WeatherCondition::Clear, 22.0, 4.0, 20));
     for area in [layout::HIGH, layout::LOW, layout::PRECIPITATION] {
-        let pa: Vec<Rgb565> = area.points().map(|p| a.pixel(p)).collect();
-        let pb: Vec<Rgb565> = area.points().map(|p| b.pixel(p)).collect();
-        assert_ne!(pa, pb, "value change not visible in {area:?}");
+        assert_ne!(
+            a.area_pixels(&area),
+            b.area_pixels(&area),
+            "value change not visible in {area:?}"
+        );
     }
 }

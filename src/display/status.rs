@@ -5,7 +5,8 @@
 //! Forecast screens draw their content, then [`draw_indicator`] when
 //! [`View::new`] returns one, and leave [`layout::INDICATOR`] free for it.
 //! They draw [`draw_unavailable`] instead when the view is
-//! [`View::Unavailable`].
+//! [`View::Unavailable`] or the forecast has nothing for the screen to show.
+//! `draw_forecast_screen` applies this pattern.
 //!
 //! ```text
 //! Indicator (bottom left):      Unavailable screen:
@@ -23,7 +24,7 @@ use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{Circle, Line, PrimitiveStyle};
 use embedded_graphics::text::{Alignment, Baseline, Text, TextStyleBuilder};
 
-use super::{daily, BACKGROUND};
+use super::{icon, BACKGROUND};
 use crate::app::UnavailableReason;
 use crate::weather::freshness::{Freshness, RetrievedForecast, Timestamp};
 
@@ -103,6 +104,38 @@ impl<'a> View<'a> {
     }
 }
 
+/// Draws a forecast screen at `now`: `draw` with the content `select` picks
+/// from the forecast, then the freshness indicator if any. Draws the
+/// unavailable screen with `reason` instead when the view is unavailable or
+/// `select` returns `None`.
+pub(super) fn draw_forecast_screen<'a, D, T>(
+    target: &mut D,
+    forecast: Option<&'a RetrievedForecast>,
+    now: Option<Timestamp>,
+    reason: UnavailableReason,
+    select: impl FnOnce(&'a RetrievedForecast) -> Option<T>,
+    draw: impl FnOnce(&mut D, T) -> Result<(), D::Error>,
+) -> Result<(), D::Error>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
+    let View::Forecast {
+        forecast,
+        indicator,
+    } = View::new(forecast, now)
+    else {
+        return draw_unavailable(target, reason);
+    };
+    let Some(content) = select(forecast) else {
+        return draw_unavailable(target, reason);
+    };
+    draw(target, content)?;
+    match indicator {
+        Some(indicator) => draw_indicator(target, indicator),
+        None => Ok(()),
+    }
+}
+
 /// Age in the largest whole unit: "45m ago", "3h ago" (under two days),
 /// "2d ago". Negative ages count as zero; days are capped at 99.
 pub fn age_text(age_seconds: i64) -> String {
@@ -174,7 +207,7 @@ where
     target.clear(BACKGROUND)?;
 
     let icon = layout::UNAVAILABLE_ICON;
-    daily::cloud(target, icon.top_left, CLOUD_COLOR)?;
+    icon::cloud(target, icon.top_left, CLOUD_COLOR)?;
     Line::new(
         icon.top_left + Point::new(10, 10),
         icon.top_left + Point::new(54, 54),
