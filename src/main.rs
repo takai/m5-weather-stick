@@ -8,7 +8,7 @@ fn main() -> anyhow::Result<()> {
 #[cfg(target_os = "espidf")]
 mod device {
     use std::thread;
-    use std::time::{Duration, Instant};
+    use std::time::{Duration, Instant, SystemTime};
 
     use esp_idf_svc::eventloop::EspSystemEventLoop;
     use esp_idf_svc::hal::modem::Modem;
@@ -16,10 +16,12 @@ mod device {
     use esp_idf_svc::sys::{
         bootloader_random_disable, bootloader_random_enable, esp_random, esp_restart,
     };
+    use weather_stick::app::display_power::{backlight_brightness, DisplayPower, PressOutcome};
     use weather_stick::app::Uptime;
     use weather_stick::board::backlight::Brightness;
     use weather_stick::board::button::{Button, ButtonEvent};
     use weather_stick::board::Board;
+    use weather_stick::config::Config;
     use weather_stick::display::setup::{draw_setup, SetupInfo};
     use weather_stick::display::test_pattern::draw_test_pattern;
     use weather_stick::network::softap::SoftAp;
@@ -31,6 +33,8 @@ mod device {
     };
     use weather_stick::storage::nvs::NvsStore;
     use weather_stick::storage::Storage;
+    use weather_stick::weather::freshness::Timestamp;
+    use weather_stick::weather::model::Timezone;
     use weather_stick::weather::open_meteo;
 
     /// How often setup mode checks for associated stations and the timeout.
@@ -38,8 +42,6 @@ mod device {
     /// Pause before restarting after a fatal error, so a persistent failure
     /// does not turn into a tight reboot loop.
     const ERROR_RESTART_DELAY: Duration = Duration::from_secs(10);
-    /// Brightness levels cycled by a short press of button A.
-    const LEVELS: [u8; 4] = [100, 50, 10, 0];
     /// Buttons must be polled at least this often.
     const POLL_INTERVAL_MS: u32 = 10;
 
@@ -84,7 +86,7 @@ mod device {
                 };
                 let url = open_meteo::forecast_url(config.location(), config.timezone().as_str());
                 let network = worker::spawn(modem, sysloop, Some(nvs), credentials)?;
-                run_normal(&mut board, &network, &mut storage, &url)
+                run_normal(&mut board, &network, &mut storage, config, &url, booted_at)
             }
             (BootMode::Normal, None) => anyhow::bail!("normal boot without configuration"),
         }
@@ -109,32 +111,65 @@ mod device {
         Ok(())
     }
 
+    /// Current local hour, or `None` until the clock is synchronized and
+    /// the UTC offset is known from a fetched forecast.
+    fn local_hour(clock_synced: bool, timezone: Option<&Timezone>) -> Option<u8> {
+        if !clock_synced {
+            return None;
+        }
+        let unix = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .ok()?
+            .as_secs();
+        let now = Timestamp::from_unix_seconds(i64::try_from(unix).ok()?)?;
+        Some(now.to_local(timezone?).hour())
+    }
+
     fn run_normal(
         board: &mut Board,
         network: &NetworkHandle,
         storage: &mut Storage<NvsStore>,
+        mut config: Config,
         url: &str,
+        booted_at: Instant,
     ) -> anyhow::Result<()> {
         // Hardware check until the application is wired up: show the test
-        // pattern, log every button event, and cycle brightness with button A.
+        // pattern and log every button event. A short press of B cycles the
+        // brightness; outside active hours any press first wakes the display.
         draw_test_pattern(&mut board.display).map_err(|e| anyhow::anyhow!("draw: {e:?}"))?;
-        let mut level = 0;
-        board
-            .backlight
-            .set(Brightness::from_percent(LEVELS[level]))?;
+        let mut power = DisplayPower::new(config.brightness(), config.active_hours());
+        // The forecast's UTC offset gives the local hour for active hours.
+        let mut timezone: Option<Timezone> = None;
 
         // A long press that enters setup mode is reported here once the
         // board reports how long a button is held.
         let mut trigger = EntryTrigger::new();
         loop {
+            let now = Uptime::from_seconds(booted_at.elapsed().as_secs());
+            let hour = local_hour(network.is_time_synchronized(), timezone.as_ref());
+
             for (button, event) in board.buttons.poll() {
                 println!("button {button:?}: {event:?}");
-                if (button, event) == (Button::A, ButtonEvent::ShortPress) {
-                    level = (level + 1) % LEVELS.len();
-                    let brightness = Brightness::from_percent(LEVELS[level]);
-                    board.backlight.set(brightness)?;
-                    println!("brightness {}%", brightness.percent());
+                if event != ButtonEvent::ShortPress || power.press(hour, now) == PressOutcome::Woke
+                {
+                    continue;
                 }
+                if button == Button::B {
+                    let level = power.cycle_brightness();
+                    println!("brightness level {}", level.level());
+                    config = config.with_brightness(level);
+                    // `Storage` skips unchanged writes.
+                    if let Err(e) = storage.save_config(&config) {
+                        log::warn!("brightness not saved: {e:#}");
+                    }
+                }
+            }
+
+            // Only the backlight follows active hours; networking continues.
+            let target = backlight_brightness(power.mode(hour, now));
+            if target != board.backlight.brightness() {
+                board.backlight.set(target)?;
+                println!("backlight {}%", target.percent());
             }
 
             // Never block here: buttons must be polled every 10 ms.
@@ -158,12 +193,18 @@ mod device {
                         }
                     }
                     NetworkEvent::Response { result, .. } => match result {
-                        Ok(response) => log::info!(
-                            "forecast fetched: HTTP {}, {} bytes, clock synced: {}",
-                            response.status,
-                            response.body.len(),
-                            network.is_time_synchronized()
-                        ),
+                        Ok(response) => {
+                            log::info!(
+                                "forecast fetched: HTTP {}, {} bytes, clock synced: {}",
+                                response.status,
+                                response.body.len(),
+                                network.is_time_synchronized()
+                            );
+                            match open_meteo::parse_forecast(&response.body) {
+                                Ok(snapshot) => timezone = Some(snapshot.timezone().clone()),
+                                Err(e) => log::warn!("forecast not parsed: {e}"),
+                            }
+                        }
                         Err(e) => log::warn!("forecast fetch failed: {e:#}"),
                     },
                     event => log::info!("network event: {event:?}"),
