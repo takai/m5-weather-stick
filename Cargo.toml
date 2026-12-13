@@ -35,7 +35,9 @@ serde_json = "1"
 [target.'cfg(target_os = "espidf")'.dependencies]
 esp-idf-svc = "0.51"
 esp-idf-hal = "0.45"
-log = "0.4"
+# Strip debug/trace logs from release builds: esp-idf-svc logs Wi-Fi
+# configurations, including passwords, with `Debug` at debug level.
+log = { version = "0.4", features = ["release_max_level_info"] }
 
 [build-dependencies]
 # `espidf` is required by build.rs; on the device it is also enabled through

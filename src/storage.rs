@@ -23,6 +23,11 @@ use crate::weather::freshness::RetrievedForecast;
 pub const CONFIG_KEY: &str = "config";
 /// Key of the cached forecast.
 pub const FORECAST_KEY: &str = "forecast";
+/// Key of the one-shot request to boot into setup mode.
+pub const SETUP_REQUEST_KEY: &str = "setup_request";
+const SETUP_REQUESTED: &[u8] = b"1";
+// NVS has no delete in `KeyValueStore`; a cleared request is overwritten.
+const SETUP_NOT_REQUESTED: &[u8] = b"0";
 /// Current format version. Bump it whenever the encoding changes
 /// incompatibly; values with any other version are discarded.
 pub const FORMAT_VERSION: u32 = 1;
@@ -82,6 +87,22 @@ impl<S: KeyValueStore> Storage<S> {
     /// was written.
     pub fn save_forecast(&mut self, forecast: &RetrievedForecast) -> anyhow::Result<bool> {
         self.write_if_changed(FORECAST_KEY, &codec::encode_forecast(forecast)?)
+    }
+
+    /// Asks the next boot to enter setup mode.
+    pub fn request_setup(&mut self) -> anyhow::Result<()> {
+        self.write_if_changed(SETUP_REQUEST_KEY, SETUP_REQUESTED)?;
+        Ok(())
+    }
+
+    /// Returns whether setup mode was requested and clears the request, so
+    /// it applies to one boot only. Writes only when a request was pending.
+    pub fn take_setup_request(&mut self) -> anyhow::Result<bool> {
+        if self.store.get(SETUP_REQUEST_KEY)?.as_deref() != Some(SETUP_REQUESTED) {
+            return Ok(false);
+        }
+        self.store.set(SETUP_REQUEST_KEY, SETUP_NOT_REQUESTED)?;
+        Ok(true)
     }
 
     /// Avoids flash wear by comparing with the stored bytes first.

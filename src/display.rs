@@ -8,6 +8,7 @@
 pub mod daily;
 pub mod hourly;
 mod icon;
+pub mod setup;
 pub mod weekly;
 
 use embedded_graphics::mono_font::MonoTextStyle;
