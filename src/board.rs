@@ -1,34 +1,15 @@
 //! Board: encapsulates display initialization, GPIO, buttons, backlight, and
-//! board-specific power management. ESP-IDF only.
+//! board-specific power management.
+//!
+//! [`button`] and [`backlight`] hold the platform-independent logic
+//! (debouncing, brightness mapping) and compile on the host. The M5StickS3
+//! drivers that use them are compiled only for ESP-IDF.
 
-use esp_idf_hal::modem::Modem;
-use esp_idf_hal::peripheral::Peripheral;
-use esp_idf_hal::peripherals::Peripherals;
+pub mod backlight;
+pub mod button;
 
-/// Exclusive owner of the M5StickS3 peripherals.
-pub struct Board {
-    peripherals: Peripherals,
-    modem_taken: bool,
-}
+#[cfg(target_os = "espidf")]
+mod m5sticks3;
 
-impl Board {
-    /// Takes ownership of the chip peripherals. Fails if called twice.
-    pub fn take() -> anyhow::Result<Self> {
-        Ok(Self {
-            peripherals: Peripherals::take()?,
-            modem_taken: false,
-        })
-    }
-
-    /// Hands the radio modem to the network stack. Returns `None` after the
-    /// first call.
-    pub fn take_modem(&mut self) -> Option<Modem> {
-        if self.modem_taken {
-            return None;
-        }
-        self.modem_taken = true;
-        // SAFETY: the board never uses its own modem field, and the flag
-        // above ensures only one handle is ever given out.
-        Some(unsafe { self.peripherals.modem.clone_unchecked() })
-    }
-}
+#[cfg(target_os = "espidf")]
+pub use m5sticks3::{Backlight, Board, Buttons, Display};
