@@ -288,9 +288,11 @@ weather-stick/
 ├── sdkconfig.defaults
 ├── mise.toml
 ├── hk.pkl
+├── README.md
 ├── docs/
 │   ├── prd.md
 │   ├── architecture.md
+│   ├── development.md
 │   └── adr/
 ├── scripts/
 ├── src/
