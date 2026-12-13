@@ -2,3 +2,8 @@
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8000
 
 CONFIG_FREERTOS_HZ=1000
+
+# USB-powered, always-on: no dynamic frequency scaling or automatic light
+# sleep (both are ESP-IDF defaults; stated here so they stay off).
+# CONFIG_PM_ENABLE is not set
+# CONFIG_FREERTOS_USE_TICKLESS_IDLE is not set

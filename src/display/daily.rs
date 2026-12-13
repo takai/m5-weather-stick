@@ -19,8 +19,11 @@ use embedded_graphics::primitives::{Circle, PrimitiveStyle, Rectangle, Triangle}
 use embedded_graphics::text::{Alignment, Baseline, Text, TextStyleBuilder};
 
 use super::{
-    icon, temperature_text, Magnified, BACKGROUND, HIGH_COLOR, LOW_COLOR, PRECIPITATION_COLOR, TEXT,
+    icon, status, temperature_text, Magnified, BACKGROUND, HIGH_COLOR, LOW_COLOR,
+    PRECIPITATION_COLOR, TEXT,
 };
+use crate::app::UnavailableReason;
+use crate::weather::freshness::{RetrievedForecast, Timestamp};
 use crate::weather::model::{DailyForecast, WeatherCondition};
 
 /// Screen regions. Each element is drawn entirely inside its region; regions
@@ -50,7 +53,30 @@ const VALUE_OFFSET_X: i32 = 22;
 /// Displayed numbers are clamped so they never exceed four glyphs ("-999").
 const MAX_DISPLAY_MAGNITUDE: f32 = 999.0;
 
-/// Clears `target` and draws the daily screen for `forecast`.
+/// Clears `target` and draws today's forecast at `now` with its freshness
+/// indicator, or the unavailable screen with `reason` when there is no valid
+/// forecast for today.
+pub fn draw_daily_screen<D>(
+    target: &mut D,
+    forecast: Option<&RetrievedForecast>,
+    now: Option<Timestamp>,
+    reason: UnavailableReason,
+) -> Result<(), D::Error>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
+    status::draw_forecast_screen(
+        target,
+        forecast,
+        now,
+        reason,
+        |forecast| forecast.today(now),
+        draw_daily,
+    )
+}
+
+/// Clears `target` and draws the daily screen for `forecast`, leaving
+/// [`status::layout::INDICATOR`] free.
 pub fn draw_daily<D>(target: &mut D, forecast: &DailyForecast) -> Result<(), D::Error>
 where
     D: DrawTarget<Color = Rgb565>,

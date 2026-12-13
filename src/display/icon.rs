@@ -157,7 +157,7 @@ where
 }
 
 /// Cloud spanning roughly x 11..54, y 14..48 relative to `origin`.
-fn cloud<D>(target: &mut D, origin: Point, color: Rgb565) -> Result<(), D::Error>
+pub(super) fn cloud<D>(target: &mut D, origin: Point, color: Rgb565) -> Result<(), D::Error>
 where
     D: DrawTarget<Color = Rgb565>,
 {

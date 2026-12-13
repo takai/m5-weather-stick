@@ -29,6 +29,8 @@ anyhow = "1"
 embedded-graphics = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Parses the development-only `config.toml` (config::seed).
+toml = { version = "1", default-features = false, features = ["parse", "serde"] }
 
 # ESP-IDF crates are only pulled in for the device target so host builds and
 # tests do not need the ESP-IDF toolchain.
@@ -38,6 +40,7 @@ esp-idf-hal = "0.45"
 # Strip debug/trace logs from release builds: esp-idf-svc logs Wi-Fi
 # configurations, including passwords, with `Debug` at debug level.
 log = { version = "0.4", features = ["release_max_level_info"] }
+mipidsi = "0.9"
 
 [build-dependencies]
 # `espidf` is required by build.rs; on the device it is also enabled through

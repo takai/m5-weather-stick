@@ -17,6 +17,11 @@ mod device {
         bootloader_random_disable, bootloader_random_enable, esp_random, esp_restart,
     };
     use weather_stick::app::Uptime;
+    use weather_stick::board::backlight::Brightness;
+    use weather_stick::board::button::{Button, ButtonEvent};
+    use weather_stick::board::Board;
+    use weather_stick::display::setup::{draw_setup, SetupInfo};
+    use weather_stick::display::test_pattern::draw_test_pattern;
     use weather_stick::network::softap::SoftAp;
     use weather_stick::network::wifi::WifiCredentials;
     use weather_stick::network::worker::{self, NetworkEvent, NetworkHandle, NetworkRequest};
@@ -26,7 +31,6 @@ mod device {
     };
     use weather_stick::storage::nvs::NvsStore;
     use weather_stick::storage::Storage;
-    use weather_stick::weather::model::Location;
     use weather_stick::weather::open_meteo;
 
     /// How often setup mode checks for associated stations and the timeout.
@@ -34,6 +38,10 @@ mod device {
     /// Pause before restarting after a fatal error, so a persistent failure
     /// does not turn into a tight reboot loop.
     const ERROR_RESTART_DELAY: Duration = Duration::from_secs(10);
+    /// Brightness levels cycled by a short press of button A.
+    const LEVELS: [u8; 4] = [100, 50, 10, 0];
+    /// Buttons must be polled at least this often.
+    const POLL_INTERVAL_MS: u32 = 10;
 
     /// Runs the firmware. An always-on device must recover on its own, so
     /// any error restarts it instead of halting.
@@ -50,85 +58,119 @@ mod device {
 
     fn run() -> anyhow::Result<()> {
         let booted_at = Instant::now();
-        let mut board = weather_stick::board::Board::take()?;
+        let mut board = Board::take()?;
         println!("{} started", weather_stick::app::NAME);
 
         let sysloop = EspSystemEventLoop::take()?;
         let nvs = EspDefaultNvsPartition::take()?;
         let mut storage = Storage::new(NvsStore::new(nvs.clone())?);
-        let credentials = wifi_credentials(&mut storage)?;
+        seed_storage(&mut storage)?;
+        let config = storage.load_config()?;
         let setup_requested = storage.take_setup_request()?;
         let modem = board
             .take_modem()
             .ok_or_else(|| anyhow::anyhow!("modem already taken"))?;
 
-        let mode = boot_mode(credentials.is_some(), setup_requested);
-        match (mode, credentials) {
-            (BootMode::Setup(reason), _) => run_setup(modem, sysloop, reason, booted_at),
-            (BootMode::Normal, Some(credentials)) => {
+        let mode = boot_mode(config.is_some(), setup_requested);
+        match (mode, config) {
+            (BootMode::Setup(reason), _) => {
+                run_setup(&mut board, modem, sysloop, reason, booted_at)
+            }
+            (BootMode::Normal, Some(config)) => {
+                // Never logged.
+                let credentials = WifiCredentials {
+                    ssid: config.wifi().ssid().into(),
+                    password: config.wifi().password().into(),
+                };
+                let url = open_meteo::forecast_url(config.location(), config.timezone().as_str());
                 let network = worker::spawn(modem, sysloop, Some(nvs), credentials)?;
-                run_normal(&network, &mut storage)
+                run_normal(&mut board, &network, &mut storage, &url)
             }
-            (BootMode::Normal, None) => anyhow::bail!("normal boot without Wi-Fi credentials"),
+            (BootMode::Normal, None) => anyhow::bail!("normal boot without configuration"),
         }
     }
 
-    /// Stored credentials, or the development-only build-time ones until
-    /// REC-18 seeds NVS from `config.toml`. Never logged.
-    fn wifi_credentials(
+    /// Seeds storage from the development-only, gitignored `config.toml`
+    /// (ADR 0001), embedded by build.rs only when the file exists, so builds
+    /// without it carry no seed or TOML parser. Outcomes and errors never
+    /// contain configuration values.
+    #[allow(unused_variables)]
+    fn seed_storage(storage: &mut Storage<NvsStore>) -> anyhow::Result<()> {
+        #[cfg(weather_stick_seed)]
+        {
+            use weather_stick::config::seed::{self, SeedOutcome};
+            const SEED: &str = include_str!(env!("WEATHER_STICK_SEED_PATH"));
+            match seed::seed_storage(storage, Some(SEED))? {
+                SeedOutcome::Seeded => log::info!("configuration seeded from config.toml"),
+                SeedOutcome::Rejected(e) => log::warn!("config.toml ignored: {e}"),
+                SeedOutcome::NotProvided | SeedOutcome::AlreadyConfigured => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn run_normal(
+        board: &mut Board,
+        network: &NetworkHandle,
         storage: &mut Storage<NvsStore>,
-    ) -> anyhow::Result<Option<WifiCredentials>> {
-        if let Some(config) = storage.load_config()? {
-            return Ok(Some(WifiCredentials {
-                ssid: config.wifi().ssid().into(),
-                password: config.wifi().password().into(),
-            }));
-        }
-        Ok(option_env!("WEATHER_STICK_WIFI_SSID")
-            .zip(option_env!("WEATHER_STICK_WIFI_PASSWORD"))
-            .map(|(ssid, password)| WifiCredentials {
-                ssid: ssid.into(),
-                password: password.into(),
-            }))
-    }
+        url: &str,
+    ) -> anyhow::Result<()> {
+        // Hardware check until the application is wired up: show the test
+        // pattern, log every button event, and cycle brightness with button A.
+        draw_test_pattern(&mut board.display).map_err(|e| anyhow::anyhow!("draw: {e:?}"))?;
+        let mut level = 0;
+        board
+            .backlight
+            .set(Brightness::from_percent(LEVELS[level]))?;
 
-    fn run_normal(network: &NetworkHandle, storage: &mut Storage<NvsStore>) -> anyhow::Result<()> {
-        // Long presses are reported here once the board reads the button
-        // (REC-21).
+        // A long press that enters setup mode is reported here once the
+        // board reports how long a button is held.
         let mut trigger = EntryTrigger::new();
-        // Temporary smoke check: fetch one forecast on every (re)connection.
-        // Refresh scheduling belongs to the application state issue.
-        let url = open_meteo::forecast_url(Location::new(47.5615, -52.7126)?, "auto");
         loop {
-            // Bounded wait so the loop can also serve display and buttons.
-            let Some(event) = network.event_timeout(Duration::from_millis(100)) else {
-                continue;
-            };
-            let entry = match &event {
-                NetworkEvent::Connected => trigger.handle(TriggerEvent::Connected),
-                NetworkEvent::Disconnected { .. } => trigger.handle(TriggerEvent::ConnectFailed),
-                _ => None,
-            };
-            if let Some(reason) = entry {
-                request_setup_and_restart(storage, reason)?;
-            }
-            match event {
-                NetworkEvent::Connected => {
-                    if let Err(e) = network.submit(NetworkRequest::Get { url: url.clone() }) {
-                        log::warn!("forecast request not queued: {e:?}");
-                    }
+            for (button, event) in board.buttons.poll() {
+                println!("button {button:?}: {event:?}");
+                if (button, event) == (Button::A, ButtonEvent::ShortPress) {
+                    level = (level + 1) % LEVELS.len();
+                    let brightness = Brightness::from_percent(LEVELS[level]);
+                    board.backlight.set(brightness)?;
+                    println!("brightness {}%", brightness.percent());
                 }
-                NetworkEvent::Response { result, .. } => match result {
-                    Ok(response) => log::info!(
-                        "forecast fetched: HTTP {}, {} bytes, clock synced: {}",
-                        response.status,
-                        response.body.len(),
-                        network.is_time_synchronized()
-                    ),
-                    Err(e) => log::warn!("forecast fetch failed: {e:#}"),
-                },
-                event => log::info!("network event: {event:?}"),
             }
+
+            // Never block here: buttons must be polled every 10 ms.
+            while let Some(event) = network.try_event() {
+                let entry = match &event {
+                    NetworkEvent::Connected => trigger.handle(TriggerEvent::Connected),
+                    NetworkEvent::Disconnected { .. } => {
+                        trigger.handle(TriggerEvent::ConnectFailed)
+                    }
+                    _ => None,
+                };
+                if let Some(reason) = entry {
+                    request_setup_and_restart(storage, reason)?;
+                }
+                // Temporary smoke check: fetch one forecast on every
+                // (re)connection. Refresh scheduling belongs to REC-15.
+                match event {
+                    NetworkEvent::Connected => {
+                        if let Err(e) = network.submit(NetworkRequest::Get { url: url.into() }) {
+                            log::warn!("forecast request not queued: {e:?}");
+                        }
+                    }
+                    NetworkEvent::Response { result, .. } => match result {
+                        Ok(response) => log::info!(
+                            "forecast fetched: HTTP {}, {} bytes, clock synced: {}",
+                            response.status,
+                            response.body.len(),
+                            network.is_time_synchronized()
+                        ),
+                        Err(e) => log::warn!("forecast fetch failed: {e:#}"),
+                    },
+                    event => log::info!("network event: {event:?}"),
+                }
+            }
+
+            esp_idf_hal::delay::FreeRtos::delay_ms(POLL_INTERVAL_MS);
         }
     }
 
@@ -144,6 +186,7 @@ mod device {
     }
 
     fn run_setup(
+        board: &mut Board,
         modem: Modem,
         sysloop: EspSystemEventLoop,
         reason: EntryReason,
@@ -155,8 +198,13 @@ mod device {
         let address = format!("http://{}", ap.address()?);
         // The passphrase is shown on screen only, never logged.
         log::info!("setup AP {} is up; setup page at {address}", ap.ssid());
-        // TODO: draw `display::setup::draw_setup` once the board drives the
-        // display.
+        let info = SetupInfo {
+            ssid: ap.ssid(),
+            passphrase: passphrase.as_str(),
+            address: &address,
+        };
+        draw_setup(&mut board.display, &info).map_err(|e| anyhow::anyhow!("draw: {e:?}"))?;
+        board.backlight.set(Brightness::FULL)?;
 
         let uptime = || Uptime::from_seconds(booted_at.elapsed().as_secs());
         let mut session = SetupSession::new(uptime());
