@@ -10,6 +10,11 @@ CONFIG_FREERTOS_HZ=1000
 # CONFIG_PM_ENABLE is not set
 # CONFIG_FREERTOS_USE_TICKLESS_IDLE is not set
 
+# Keep all four pool servers from `SntpConf::default()`. With the default of
+# 1, lwIP uses only 0.pool.ntp.org; if that name resolves to a server that
+# does not answer, lwIP retries it forever instead of moving to the next one.
+CONFIG_LWIP_SNTP_MAX_SERVERS=4
+
 # Setup page: phone browsers send more request header bytes than the default
 # 512, which esp_http_server rejects with 431.
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024

@@ -6,7 +6,7 @@ A compact, always-on weather display for the M5StickS3 that provides essential w
 
 - `src/` — Firmware written in Rust using ESP-IDF. One package with a library (`src/lib.rs`) and the firmware binary (`src/main.rs`).
   - `app`, `config`, `setup`, `weather`, `display`, `storage` are platform-independent and must not use ESP-IDF crates; they compile and are tested on the host.
-  - ESP-IDF code is gated with `#[cfg(target_os = "espidf")]`: `storage::nvs`, `network`'s ESP-IDF submodules (`network::backoff` is platform-independent), and `board`'s drivers (`board::m5sticks3`; `board::button` and `board::backlight` are platform-independent).
+  - ESP-IDF code is gated with `#[cfg(target_os = "espidf")]`: `storage::nvs`, `network`'s ESP-IDF submodules (`network::backoff` and `network::sntp_status` are platform-independent), and `board`'s drivers (`board::m5sticks3`; `board::button` and `board::backlight` are platform-independent).
   - ESP-IDF crates are declared under `[target.'cfg(target_os = "espidf")'.dependencies]`.
 - `tests/` — Host-side tests and fixtures.
 - `scripts/` — Helper scripts used by mise tasks and hk.

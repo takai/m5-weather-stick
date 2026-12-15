@@ -163,6 +163,8 @@ Constructors enforce invariants and return `ModelError` on violation:
 - `try_event` / `event_timeout`: `Connected`, `Disconnected { retry_in }`, `TimeSynchronized`, `Response { url, result }`.
 - `is_time_synchronized`: set by the SNTP callback on the first successful sync after boot.
 - SNTP starts at spawn, before Wi-Fi is up, and is restarted (`esp_sntp_stop` + `esp_sntp_init`) on every successful Wi-Fi connect. Otherwise its offline retry backoff delays the first sync by tens of seconds; with the restart, a request goes out right after connecting (after lwIP's random startup delay of up to 5 s, `CONFIG_LWIP_SNTP_MAXIMUM_STARTUP_DELAY`).
+- SNTP uses all four servers of `SntpConf::default()` (`0.pool.ntp.org` to `3.pool.ntp.org`); `CONFIG_LWIP_SNTP_MAX_SERVERS=4` in `sdkconfig.defaults` (lwIP's default of 1 drops the rest; a compile-time assert and a host test guard it). When a server does not answer within lwIP's 15 s receive timeout, lwIP tries the next one.
+- While Wi-Fi is up and the clock is unsynchronized, the worker logs every 30 s (`network::sntp_status`, platform-independent, host-tested) each server's name, resolved address, and lwIP reachability bits, e.g. `0.pool.ntp.org (192.0.2.1) reach=00000000`.
 
 Bounds:
 
