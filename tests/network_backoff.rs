@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use weather_stick::network::backoff::{Backoff, BackoffPolicy};
+use weather_stick::network::backoff::{Backoff, BackoffPolicy, RECONNECT_BACKOFF};
 
 const POLICY: BackoffPolicy = BackoffPolicy::new(Duration::from_secs(2), Duration::from_secs(60));
 
@@ -89,4 +89,13 @@ fn failure_count_saturates() {
     let mut long = Backoff::with_failures(POLICY, u32::MAX);
     assert_eq!(long.record_failure(), Duration::from_secs(60));
     assert_eq!(long.failures(), u32::MAX);
+}
+
+#[test]
+fn wifi_reconnect_starts_at_two_seconds_and_caps_at_thirty() {
+    let delays: Vec<u64> = (1..=7)
+        .map(|n| RECONNECT_BACKOFF.delay(n).as_secs())
+        .collect();
+    assert_eq!(delays, [2, 4, 8, 16, 30, 30, 30]);
+    assert_eq!(RECONNECT_BACKOFF.delay(u32::MAX), Duration::from_secs(30));
 }

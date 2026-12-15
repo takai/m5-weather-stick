@@ -157,6 +157,7 @@ Constructors enforce invariants and return `ModelError` on violation:
 - `submit(NetworkRequest::Get { url })`: queues at most one request; returns `SubmitError::Busy` if one is pending.
 - `try_event` / `event_timeout`: `Connected`, `Disconnected { retry_in }`, `TimeSynchronized`, `Response { url, result }`.
 - `is_time_synchronized`: set by the SNTP callback on the first successful sync after boot.
+- SNTP starts at spawn, before Wi-Fi is up, and is restarted (`esp_sntp_stop` + `esp_sntp_init`) on every successful Wi-Fi connect. Otherwise its offline retry backoff delays the first sync by tens of seconds; with the restart, a request goes out right after connecting (after lwIP's random startup delay of up to 5 s, `CONFIG_LWIP_SNTP_MAXIMUM_STARTUP_DELAY`).
 
 Bounds:
 
@@ -168,7 +169,7 @@ Backoff (`network::backoff`, platform-independent, host-tested):
 
 - `BackoffPolicy::delay(n)`: zero for no failures, otherwise `initial × 2^(n−1)` capped at `max`; saturates instead of overflowing.
 - `Backoff` counts consecutive failures; `record_success` resets to the initial delay.
-- Wi-Fi reconnection uses 2 s doubling up to 5 min.
+- Wi-Fi reconnection (`RECONNECT_BACKOFF`) uses 2 s doubling up to 30 s, so the device reconnects within about 30 s (plus one attempt) after the access point returns.
 
 Without a stored configuration, `main` boots into setup mode.
 
