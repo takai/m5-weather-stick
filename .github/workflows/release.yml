@@ -100,14 +100,12 @@ jobs:
           fi
 
       # One image with bootloader, partition table, and app, flashed at 0x0.
+      # save-image.sh uses partitions.csv and fails if the image reaches NVS.
       - name: Create firmware image
         env:
           VERSION: ${{ steps.preflight.outputs.version }}
         run: |
-          mkdir dist
-          espflash save-image --chip esp32s3 --merge --skip-padding \
-            target/xtensa-esp32s3-espidf/release/weather-stick \
-            "dist/weather-stick-$VERSION.bin"
+          bash scripts/save-image.sh "dist/weather-stick-$VERSION.bin"
           cd dist
           sha256sum "weather-stick-$VERSION.bin" > "weather-stick-$VERSION.bin.sha256"
           cat "weather-stick-$VERSION.bin.sha256"

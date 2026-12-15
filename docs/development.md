@@ -30,6 +30,7 @@ After flashing, the device boots into setup mode; continue with [First-time setu
 | `mise run setup` | Install the pinned Xtensa Rust toolchain via espup. |
 | `mise run build` | Build the firmware (`target/xtensa-esp32s3-espidf/release/weather-stick`). |
 | `mise run flash` | Build, then flash the firmware to the connected device. |
+| `mise run image -- <output.bin>` | Build, then write the merged image (as published by releases) and check that it ends before NVS. |
 | `mise run monitor` | Monitor device serial output. |
 | `mise run test` | Run host-side tests; no hardware needed. |
 | `mise run lint` | Check formatting and run linters. |
@@ -59,9 +60,15 @@ The tag push runs `.github/workflows/release.yml`. It fails if the tag is not `v
 
 The image is also uploaded as the workflow artifact `firmware`. The device prints `Weather Stick X.Y.Z started` at boot.
 
+## Flash layout
+
+`partitions.csv` is the partition table for the 8 MB flash, with NVS after the app ([architecture](architecture.md#flash-layout)). espflash gets it and `--flash-size 8mb` as explicit flags in `mise.toml` (`flash`) and `scripts/save-image.sh` (`image`, used by the release workflow); change all of them together. `cargo run` still uses espflash's default table; use `mise run flash` instead.
+
+Changing the layout moves NVS. A device flashed with the earlier layout (NVS at `0x9000`) loses its settings and cached forecast once and boots into setup mode after the first flash with the new layout. Later flashes keep them.
+
 ## Resetting stored settings
 
-Stored settings and the cached forecast live in flash and survive reflashing. To erase them (the device then boots into setup mode, or re-seeds from `config.toml`):
+Stored settings and the cached forecast live in flash and survive reflashing with `mise run flash` or a release image. To erase them (the device then boots into setup mode, or re-seeds from `config.toml`):
 
 ```sh
 espflash erase-flash
