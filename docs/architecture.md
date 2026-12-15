@@ -147,7 +147,12 @@ Constructors enforce invariants and return `ModelError` on violation:
 - Brightness (`board::backlight::Brightness`): 0–100 %, 0 = off, clamped above 100. Duty = `max * (p² + p) / 10100`: roughly quadratic (perceived brightness), exact at 0 and 100, at least 1 for any non-zero percentage.
 - Buttons: A on G11, B on G12, active low with internal pull-ups. `Buttons::poll()` must be called at least every 10 ms.
 - Debouncing (`board::button::Debouncer`): a level change is accepted after being stable for 20 ms. Each press produces exactly one event: `LongPress` once held 1 s (reported while held), otherwise `ShortPress` on release. A button held at boot produces no event for that press.
-- Power: USB-powered, always on. ESP-IDF power management and tickless idle stay disabled (`sdkconfig.defaults`); the PMIC is left at its defaults.
+- Power: USB-powered, always on. ESP-IDF power management and tickless idle stay disabled (`sdkconfig.defaults`).
+- PMIC (`board::pmic`, M5PM1 at I2C `0x6E`, 100 kHz, I2C1 SDA G47 / SCL G48): PM1 GPIO2 switches the LCD power rail, which is off after a full power loss. `Board::take` runs `pmic::power_on_lcd` before the LCD init, following M5GFX `sticks3_power_on`:
+  - Poll the device ID (`0x00`, 2 bytes LE, expect `0x2050`) up to 20 times, 10 ms apart, while the PMIC wakes up.
+  - Write I2C_CFG `0x09` = 0 (no I2C idle sleep); then read-modify-write GPIO_FUNC0 `0x16` &= !`0x30`, GPIO_MODE `0x10` |= `0x04`, GPIO_DRV `0x13` &= !`0x04`, GPIO_OUT `0x11` |= `0x04` (GPIO2 as push-pull output, high).
+  - Read GPIO_OUT back and require bit `0x04`. Each register access is tried up to 3 times (transient NACKs).
+  - Any failure (no acknowledge, wrong device ID, bus error, rail not set) fails `Board::take`; `main` logs it as a fatal error and restarts. Other PMIC settings stay at their defaults; the I2C driver is released after init.
 - `Board::take_modem` hands the radio modem to the network worker once.
 
 ### Network
