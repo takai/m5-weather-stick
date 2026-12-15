@@ -21,11 +21,20 @@ use log::{info, warn};
 
 use super::backoff::{Backoff, RECONNECT_BACKOFF};
 use super::http::{self, HttpResponse};
+use super::sntp_status::{
+    describe_servers, ServerStatus, StatusLogTimer, SNTP_SERVER_COUNT, STATUS_LOG_INTERVAL,
+};
 use super::wifi::{Wifi, WifiCredentials};
 
 /// How often the worker checks the link while idle.
 const LINK_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const WORKER_STACK_BYTES: usize = 12 * 1024;
+
+// lwIP silently drops SNTP servers beyond this limit (see sdkconfig.defaults).
+const _: () = assert!(
+    esp_idf_svc::sys::CONFIG_LWIP_SNTP_MAX_SERVERS as usize >= SNTP_SERVER_COUNT,
+    "CONFIG_LWIP_SNTP_MAX_SERVERS is lower than the number of SNTP servers"
+);
 
 /// Work the application asks the network worker to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,6 +114,7 @@ pub fn spawn(
 
     let wifi = Wifi::new(modem, sysloop, nvs, &credentials)?;
     let synced = Arc::clone(&time_synchronized);
+    let worker_synced = Arc::clone(&time_synchronized);
     let sync_events = event_tx.clone();
     // SNTP retries in the background and is restarted on each Wi-Fi connect;
     // the callback runs on each successful sync.
@@ -120,7 +130,7 @@ pub fn spawn(
         .stack_size(WORKER_STACK_BYTES)
         .spawn(move || {
             let _sntp = sntp;
-            let _ = run(wifi, request_rx, event_tx);
+            let _ = run(wifi, request_rx, event_tx, &worker_synced);
             info!("network worker stopped");
         })
         .context("failed to spawn network worker")?;
@@ -143,9 +153,11 @@ fn run(
     mut wifi: Wifi,
     requests: Receiver<NetworkRequest>,
     events: Sender<NetworkEvent>,
+    time_synchronized: &AtomicBool,
 ) -> Result<(), Stopped> {
     let mut backoff = Backoff::new(RECONNECT_BACKOFF);
     let mut online = false;
+    let mut sntp_status_log = StatusLogTimer::new(STATUS_LOG_INTERVAL);
     loop {
         if !online {
             match wifi.connect() {
@@ -154,6 +166,7 @@ fn run(
                     backoff.record_success();
                     online = true;
                     restart_sntp();
+                    sntp_status_log.start(Instant::now());
                     notify(&events, NetworkEvent::Connected)?;
                 }
                 Err(e) => {
@@ -177,6 +190,10 @@ fn run(
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return Err(Stopped),
+        }
+
+        if !time_synchronized.load(Ordering::Acquire) && sntp_status_log.is_due(Instant::now()) {
+            log_sntp_status();
         }
 
         if !wifi.is_up() {
@@ -207,6 +224,58 @@ fn restart_sntp() {
         esp_sntp_init();
     }
     info!("SNTP restarted");
+}
+
+/// Logs each SNTP server slot: name, resolved address, and reachability.
+fn log_sntp_status() {
+    use std::ffi::{c_char, CStr};
+
+    use esp_idf_svc::sys::{
+        esp_sntp_getreachability, esp_sntp_getserver, esp_sntp_getservername, ipaddr_ntoa_r,
+        CONFIG_LWIP_SNTP_MAX_SERVERS,
+    };
+
+    // Long enough for an IPv6 address (IPADDR_STRLEN_MAX is 46).
+    const ADDRESS_BUF_LEN: usize = 48;
+
+    let slots: Vec<(Option<String>, Option<String>, u8)> = (0..CONFIG_LWIP_SNTP_MAX_SERVERS as u8)
+        .map(|idx| {
+            // SAFETY: `idx` is below CONFIG_LWIP_SNTP_MAX_SERVERS, so lwIP
+            // returns null or a pointer into its server table. Names are
+            // strings owned by `EspSntp`, which outlives the worker loop; both
+            // strings are copied before returning.
+            unsafe {
+                let name = esp_sntp_getservername(idx);
+                let name =
+                    (!name.is_null()).then(|| CStr::from_ptr(name).to_string_lossy().into_owned());
+
+                let addr = esp_sntp_getserver(idx);
+                let mut buf = [0 as c_char; ADDRESS_BUF_LEN];
+                let text = if addr.is_null() {
+                    std::ptr::null_mut()
+                } else {
+                    ipaddr_ntoa_r(addr, buf.as_mut_ptr(), ADDRESS_BUF_LEN as i32)
+                };
+                let address =
+                    (!text.is_null()).then(|| CStr::from_ptr(text).to_string_lossy().into_owned());
+
+                (name, address, esp_sntp_getreachability(idx))
+            }
+        })
+        .collect();
+
+    let servers: Vec<ServerStatus> = slots
+        .iter()
+        .map(|(name, address, reachability)| ServerStatus {
+            name: name.as_deref(),
+            address: address.as_deref(),
+            reachability: *reachability,
+        })
+        .collect();
+    warn!(
+        "clock not synchronized yet; SNTP servers: {}",
+        describe_servers(&servers)
+    );
 }
 
 /// Fails incoming requests until `wait` elapses.
