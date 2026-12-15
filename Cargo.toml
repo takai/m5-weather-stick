@@ -42,6 +42,10 @@ esp-idf-hal = "0.45"
 log = { version = "0.4", features = ["release_max_level_info"] }
 mipidsi = "0.9"
 
+[dev-dependencies]
+# Writes README screenshots (`examples/screenshots.rs`).
+png = "0.18"
+
 [build-dependencies]
 # `espidf` is required by build.rs; on the device it is also enabled through
 # esp-idf-sys, but host builds need it declared here.

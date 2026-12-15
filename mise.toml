@@ -38,6 +38,11 @@ description = "Check formatting and run linters (cargo fmt --check, clippy)"
 depends = ["setup"]
 run = "hk check --all"
 
+[tasks.screenshots]
+description = "Render the README screenshots to docs/images (no hardware required)"
+depends = ["setup"]
+run = 'cargo run --example screenshots --target "$(rustc -vV | sed -n "s/^host: //p")"'
+
 [tasks.flash]
 description = "Flash the firmware to the device"
 depends = ["build"]
