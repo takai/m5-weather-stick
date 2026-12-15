@@ -2,6 +2,12 @@
 
 use std::time::Duration;
 
+/// Retry delays for Wi-Fi connection: 2 s doubling up to 30 s. The low cap
+/// keeps reconnection quick once the access point returns after an outage
+/// (for example when the router boots more slowly than the device).
+pub const RECONNECT_BACKOFF: BackoffPolicy =
+    BackoffPolicy::new(Duration::from_secs(2), Duration::from_secs(30));
+
 /// Retry delays that double after each consecutive failure, up to a cap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BackoffPolicy {

@@ -19,13 +19,10 @@ use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use esp_idf_svc::sntp::{EspSntp, SntpConf};
 use log::{info, warn};
 
-use super::backoff::{Backoff, BackoffPolicy};
+use super::backoff::{Backoff, RECONNECT_BACKOFF};
 use super::http::{self, HttpResponse};
 use super::wifi::{Wifi, WifiCredentials};
 
-/// Retry delays for Wi-Fi connection: 2 s doubling up to 5 min.
-pub const RECONNECT_BACKOFF: BackoffPolicy =
-    BackoffPolicy::new(Duration::from_secs(2), Duration::from_secs(300));
 /// How often the worker checks the link while idle.
 const LINK_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const WORKER_STACK_BYTES: usize = 12 * 1024;
@@ -109,7 +106,8 @@ pub fn spawn(
     let wifi = Wifi::new(modem, sysloop, nvs, &credentials)?;
     let synced = Arc::clone(&time_synchronized);
     let sync_events = event_tx.clone();
-    // SNTP retries in the background; the callback runs on each successful sync.
+    // SNTP retries in the background and is restarted on each Wi-Fi connect;
+    // the callback runs on each successful sync.
     let sntp = EspSntp::new_with_callback(&SntpConf::default(), move |_| {
         if !synced.swap(true, Ordering::AcqRel) {
             info!("system clock synchronized");
@@ -155,6 +153,7 @@ fn run(
                     info!("Wi-Fi connected");
                     backoff.record_success();
                     online = true;
+                    restart_sntp();
                     notify(&events, NetworkEvent::Connected)?;
                 }
                 Err(e) => {
@@ -187,6 +186,27 @@ fn run(
             notify(&events, NetworkEvent::Disconnected { retry_in })?;
         }
     }
+}
+
+/// Sends a fresh SNTP request now. SNTP starts before Wi-Fi is up and its
+/// retries back off while offline, so without a restart the first sync after
+/// connecting can take tens of seconds.
+fn restart_sntp() {
+    use esp_idf_svc::sys::{esp_sntp_enabled, esp_sntp_init, esp_sntp_stop};
+
+    // SAFETY: these are ESP-IDF's thread-safe SNTP wrappers (also used by
+    // `EspSntp`) and take no arguments. The server, operating mode, and sync
+    // callback configured by `EspSntp` survive a stop/init cycle. `EspSntp`
+    // stays alive in the worker thread while this runs.
+    unsafe {
+        if !esp_sntp_enabled() {
+            warn!("SNTP restart skipped: SNTP is not running");
+            return;
+        }
+        esp_sntp_stop();
+        esp_sntp_init();
+    }
+    info!("SNTP restarted");
 }
 
 /// Fails incoming requests until `wait` elapses.
