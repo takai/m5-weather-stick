@@ -15,6 +15,14 @@ use crate::weather::open_meteo;
 /// Product name shown in logs and on screen.
 pub const NAME: &str = "Weather Stick";
 
+/// Package version from `Cargo.toml`; release tags are `v` + this value.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Line printed at boot so logs and bug reports show the installed release.
+pub fn boot_message() -> String {
+    format!("{NAME} {VERSION} started")
+}
+
 /// Time between successful refreshes.
 pub const REFRESH_INTERVAL_SECONDS: u64 = 30 * 60;
 
