@@ -1,0 +1,155 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # espup and mise download releases from GitHub; authenticate to avoid rate limits.
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+
+jobs:
+  # Runs third-party build code, so it gets a read-only token.
+  build:
+    name: Build firmware image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.preflight.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Fails if the tag is not v<Cargo.toml version> or config.toml exists
+      # (its Wi-Fi credentials would be embedded in the firmware; ADR 0001).
+      - name: Check tag and checkout
+        id: preflight
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(bash scripts/release-preflight.sh "$TAG")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Check tag is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::tag $GITHUB_REF_NAME does not point to a commit on main"
+            exit 1
+          fi
+
+      - uses: jdx/mise-action@v2
+
+      # Same caches as ci.yml, restored only: they are saved from main.
+      - name: Restore ESP Rust toolchain
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.rustup/toolchains/esp
+            ~/.cargo/bin/ldproxy
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            ~/export-esp.sh
+          key: esp-toolchain-${{ runner.os }}-${{ hashFiles('mise.toml', 'scripts/setup-toolchain.sh') }}
+
+      - name: Restore ESP-IDF
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.espressif
+          key: esp-idf-${{ runner.os }}-${{ hashFiles('.cargo/config.toml', 'Cargo.lock') }}
+          restore-keys: esp-idf-${{ runner.os }}-
+
+      - name: Restore Cargo registry and build artifacts
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('mise.toml', 'rust-toolchain.toml', '.cargo/config.toml', 'Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ hashFiles('mise.toml', 'rust-toolchain.toml', '.cargo/config.toml', 'Cargo.lock') }}-
+            cargo-${{ runner.os }}-
+
+      - name: Install ESP Rust toolchain
+        run: mise run setup
+
+      - name: Lint
+        run: mise run lint
+
+      - name: Test
+        run: mise run test
+
+      - name: Build firmware
+        run: |
+          set -o pipefail
+          mise run build 2>&1 | tee build.log
+          if grep -q "config.toml is embedded in the firmware" build.log; then
+            echo "::error::config.toml was embedded in the firmware; refusing to publish"
+            exit 1
+          fi
+
+      # One image with bootloader, partition table, and app, flashed at 0x0.
+      - name: Create firmware image
+        env:
+          VERSION: ${{ steps.preflight.outputs.version }}
+        run: |
+          mkdir dist
+          espflash save-image --chip esp32s3 --merge --skip-padding \
+            target/xtensa-esp32s3-espidf/release/weather-stick \
+            "dist/weather-stick-$VERSION.bin"
+          cd dist
+          sha256sum "weather-stick-$VERSION.bin" > "weather-stick-$VERSION.bin.sha256"
+          cat "weather-stick-$VERSION.bin.sha256"
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware
+          path: dist
+
+      - name: Verify checksum
+        working-directory: dist
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: sha256sum -c "weather-stick-$VERSION.bin.sha256"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          prerelease=()
+          if [[ "$VERSION" == *-* ]]; then
+            prerelease=(--prerelease)
+          fi
+          gh release create "$TAG" --verify-tag --generate-notes --title "Weather Stick $VERSION" \
+            "${prerelease[@]}" \
+            "dist/weather-stick-$VERSION.bin" \
+            "dist/weather-stick-$VERSION.bin.sha256"

@@ -76,7 +76,7 @@ mod device {
     fn run() -> anyhow::Result<()> {
         let boot = Instant::now();
         let mut board = Board::take()?;
-        println!("{} started", weather_stick::app::NAME);
+        println!("{}", weather_stick::app::boot_message());
 
         let sysloop = EspSystemEventLoop::take()?;
         let nvs = EspDefaultNvsPartition::take()?;

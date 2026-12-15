@@ -41,6 +41,24 @@ The screenshots are drawn by the firmware's own screen code (`examples/screensho
 
 To skip the setup page during development, copy `config.example.toml` to `config.toml` (gitignored) and edit it. When the file exists at build time, its settings are stored on first boot if the device has no configuration. The Wi-Fi password is embedded in the firmware in plaintext: do not distribute such builds. Details: [architecture](architecture.md#build-time-defaults-development-only).
 
+## Releasing
+
+1. Bump `version` in `Cargo.toml` (and `Cargo.lock`, via `mise run build`) and merge the change to `main`.
+2. Tag that commit on `main` and push the tag:
+
+   ```sh
+   git switch main && git pull
+   git tag vX.Y.Z
+   git push origin vX.Y.Z
+   ```
+
+The tag push runs `.github/workflows/release.yml`. It fails if the tag is not `v` + the `Cargo.toml` version, if the tagged commit is not on `main`, or if `config.toml` is present or embedded in the build. Otherwise it runs lint, test, and build, then creates a GitHub Release with generated notes (a prerelease if the version has a `-` suffix, such as `0.2.0-rc.1`) and attaches:
+
+- `weather-stick-X.Y.Z.bin`: bootloader, partition table, and app merged into one image, flashed at offset `0x0` (`espflash write-bin 0x0 weather-stick-X.Y.Z.bin`).
+- `weather-stick-X.Y.Z.bin.sha256`: its checksum (`sha256sum -c weather-stick-X.Y.Z.bin.sha256`).
+
+The image is also uploaded as the workflow artifact `firmware`. The device prints `Weather Stick X.Y.Z started` at boot.
+
 ## Resetting stored settings
 
 Stored settings and the cached forecast live in flash and survive reflashing. To erase them (the device then boots into setup mode, or re-seeds from `config.toml`):
