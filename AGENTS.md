@@ -9,6 +9,7 @@ A compact, always-on weather display for the M5StickS3 that provides essential w
   - ESP-IDF code is gated with `#[cfg(target_os = "espidf")]`: `storage::nvs`, `network`'s ESP-IDF submodules (`network::backoff` and `network::sntp_status` are platform-independent), and `board`'s drivers (`board::m5sticks3`; `board::button` and `board::backlight` are platform-independent).
   - ESP-IDF crates are declared under `[target.'cfg(target_os = "espidf")'.dependencies]`.
 - `tests/` — Host-side tests and fixtures.
+- `examples/` — Host-only tools; `screenshots.rs` renders the README screenshots into `docs/images/`.
 - `scripts/` — Helper scripts used by mise tasks and hk.
 - `.github/workflows/` — CI; runs `mise run lint`, `mise run test`, and `mise run build` on pushes to `main` and pull requests.
 - `docs/` — Project documentation. Keep relevant files up to date whenever system behavior changes.
@@ -19,6 +20,7 @@ A compact, always-on weather display for the M5StickS3 that provides essential w
 - `mise run build` — Build the firmware.
 - `mise run test` — Run host-side tests without physical hardware.
 - `mise run lint` — Check formatting and run linters.
+- `mise run screenshots` — Render the README screenshots to `docs/images/` (rerun after changing a screen).
 - `mise run flash` — Flash the firmware to the device.
 - `mise run monitor` — Monitor device serial output.
 

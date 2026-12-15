@@ -4,6 +4,8 @@ Weather Stick turns an M5StickS3 into a small, always-on weather display. It sho
 
 Forecasts come from [Open-Meteo](https://open-meteo.com/) and refresh automatically every 30 minutes. No account, app, or subscription is needed.
 
+<img src="docs/images/screen-daily.png" width="240" alt="Today's screen: a cloud icon labeled Cloudy, high 13°, low 5°, 10% chance of rain">
+
 ## What you need
 
 - An M5StickS3.
@@ -20,6 +22,9 @@ Ready-made firmware files are not published yet. To install Weather Stick, the f
 The first time Weather Stick starts, it has no settings, so it opens its own setup network.
 
 1. Connect the device to USB power. The screen shows **Wi-Fi setup** with three values:
+
+   <img src="docs/images/screen-setup.png" width="240" alt="Wi-Fi setup screen showing the network name, password, and setup page address">
+
    - **Network**: the setup network name, for example `WeatherStick-AB0F`.
    - **Password**: a 12-character password for that network. It is new every time setup opens.
    - **Then open**: the setup page address, for example `http://192.168.71.1`.
@@ -48,11 +53,19 @@ Press **button A** (the large button on the front, below the screen) to switch s
 - **Hourly**: six columns starting with the current hour, each with the time, an icon, the temperature, and the chance of rain or snow.
 - **Weekly**: up to seven columns starting with today, each with the weekday, an icon, and the high and low temperatures.
 
+| Today | Hourly | Weekly |
+| --- | --- | --- |
+| <img src="docs/images/screen-daily.png" width="240" alt="Today's screen"> | <img src="docs/images/screen-hourly.png" width="240" alt="Hourly screen with six columns from 14:00 to 19:00"> | <img src="docs/images/screen-weekly.png" width="240" alt="Weekly screen with seven columns from Saturday to Friday"> |
+
 Temperatures are in °C. Chances of rain or snow are percentages.
 
 ### When the forecast is old or missing
 
 The device keeps the last forecast it received and shows it even when the internet is down.
+
+| Outdated forecast | No forecast |
+| --- | --- |
+| <img src="docs/images/screen-outdated.png" width="240" alt="Today's screen with a clock icon and 4h ago in the bottom-left corner"> | <img src="docs/images/screen-no-forecast.png" width="240" alt="No forecast screen with a crossed-out cloud and the message No Wi-Fi"> |
 
 - **A clock icon with an age** in the bottom-left corner, such as `4h ago` or `2d ago`, means the forecast has not been updated for more than 3 hours. It still shows the last forecast received.
 - **Age unknown** in the bottom-left corner means the device has not yet learned the current time after starting, so it cannot tell how old the forecast is. This normally clears within a minute of connecting to Wi-Fi.

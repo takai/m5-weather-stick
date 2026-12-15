@@ -33,6 +33,9 @@ After flashing, the device boots into setup mode; continue with [First-time setu
 | `mise run monitor` | Monitor device serial output. |
 | `mise run test` | Run host-side tests; no hardware needed. |
 | `mise run lint` | Check formatting and run linters. |
+| `mise run screenshots` | Render the README screenshots to `docs/images/`; no hardware needed. |
+
+The screenshots are drawn by the firmware's own screen code (`examples/screenshots.rs`) with the Tokyo sample forecast in `tests/fixtures/open_meteo/`. Run `mise run screenshots` after changing a screen and commit the updated images.
 
 ## Development-only defaults
 
