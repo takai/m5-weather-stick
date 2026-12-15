@@ -22,6 +22,7 @@ A compact, always-on weather display for the M5StickS3 that provides essential w
 - `mise run lint` — Check formatting and run linters.
 - `mise run screenshots` — Render the README screenshots to `docs/images/` (rerun after changing a screen).
 - `mise run flash` — Flash the firmware to the device.
+- `mise run image -- <output.bin>` — Write the merged release image (bootloader, `partitions.csv`, app) and check it ends before NVS.
 - `mise run monitor` — Monitor device serial output.
 
 ## Development Guidelines

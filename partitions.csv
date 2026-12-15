@@ -1,0 +1,8 @@
+# Flash layout for the 8 MB M5StickS3, used by `mise run flash`, `cargo run`,
+# and the release image (`mise run image`).
+# NVS sits after the app: the merged release image ends at the end of the app,
+# so flashing it at 0x0 keeps stored settings and the cached forecast.
+# Name,    Type, SubType, Offset,   Size
+phy_init,  data, phy,     0x9000,   0x1000
+factory,   app,  factory, 0x10000,  0x600000
+nvs,       data, nvs,     0x610000, 0x10000

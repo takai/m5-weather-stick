@@ -1,3 +1,7 @@
+# The M5StickS3 has 8 MB of flash; matches partitions.csv and the
+# `--flash-size` passed to espflash.
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+
 # Rust std needs a larger main task stack than the ESP-IDF default (3584).
 # The main loop also parses forecasts (serde_json) and renders screens, so
 # leave headroom (same budget as the network worker's 12 KiB plus margin).

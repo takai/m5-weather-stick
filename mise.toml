@@ -43,10 +43,17 @@ description = "Render the README screenshots to docs/images (no hardware require
 depends = ["setup"]
 run = 'cargo run --example screenshots --target "$(rustc -vV | sed -n "s/^host: //p")"'
 
+# The partition table and flash size are passed explicitly here and in
+# scripts/save-image.sh; keep them in sync.
 [tasks.flash]
 description = "Flash the firmware to the device"
 depends = ["build"]
-run = "espflash flash target/xtensa-esp32s3-espidf/release/weather-stick"
+run = "espflash flash --partition-table partitions.csv --flash-size 8mb target/xtensa-esp32s3-espidf/release/weather-stick"
+
+[tasks.image]
+description = "Write the merged release image (flashed at 0x0): mise run image -- <output.bin>"
+depends = ["build"]
+run = "bash scripts/save-image.sh"
 
 [tasks.monitor]
 description = "Monitor device serial output"

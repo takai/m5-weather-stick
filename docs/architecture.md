@@ -245,6 +245,21 @@ An optional `config.toml` in the repository root (gitignored; template: `config.
 - `load_forecast` does not check the cached forecast against the current configuration; callers compare its location and timezone after a configuration change.
 - The Wi-Fi password is stored in plaintext in NVS (flash encryption is not enabled).
 
+#### Flash layout
+
+The M5StickS3 has 8 MB of flash. `partitions.csv` defines the layout; espflash writes it as the partition table (`mise run flash`, `mise run image`), and `CONFIG_ESPTOOLPY_FLASHSIZE_8MB` makes the ESP-IDF build agree on the size.
+
+| Range | Contents |
+| --- | --- |
+| `0x0`–`0x8000` | Bootloader |
+| `0x8000`–`0x9000` | Partition table |
+| `0x9000`–`0xA000` | `phy_init` |
+| `0x10000`–`0x610000` | `factory` app (6 MB; the app is about 1.5 MB) |
+| `0x610000`–`0x620000` | `nvs` (64 KB) |
+| `0x620000`–`0x800000` | Unused |
+
+NVS is after the app because the release image merges everything from `0x0` to the end of the app and is flashed at `0x0`; anything inside that range is overwritten with the image's `0xFF` padding. With NVS past `factory`, flashing a release keeps settings and the cached forecast. `tests/partition_table.rs` checks the order, overlaps, and the 8 MB limit; `scripts/check-image.sh` fails the release if the image reaches the NVS offset.
+
 ### Setup Mode
 
 Entry/exit logic lives in `setup` (platform-independent, host-tested); `network::softap` runs the access point (device only).
