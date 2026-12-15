@@ -1,0 +1,56 @@
+<!doctype html>
+<!-- Template: scripts/build-site.sh replaces {{VERSION}} when building the site. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Install Weather Stick</title>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; line-height: 1.5; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; color: #222; }
+    img { display: block; margin: 1rem 0; }
+    .note { background: #fff4e0; border-left: 4px solid #e0a030; padding: 0.5rem 1rem; }
+    footer { margin-top: 2rem; font-size: 0.9rem; color: #555; }
+  </style>
+</head>
+<body>
+  <h1>Install Weather Stick</h1>
+  <p>Weather Stick turns an M5StickS3 into a small, always-on weather display.</p>
+  <img src="screen-daily.png" width="240" alt="Today's screen: a cloud icon labeled Cloudy, high 13°, low 5°, 10% chance of rain">
+
+  <h2>What you need</h2>
+  <ul>
+    <li>An M5StickS3.</li>
+    <li>A USB-C cable that carries data (some cables only charge).</li>
+    <li>A computer with desktop Chrome or Edge.</li>
+  </ul>
+
+  <h2>Install</h2>
+  <ol>
+    <li>Connect the M5StickS3 to your computer with the USB-C cable.</li>
+    <li>Press <strong>Install</strong> below.</li>
+    <li>Choose the device's serial port and press <strong>Connect</strong>.</li>
+    <li>Choose to install Weather Stick. When asked about <strong>Erase device</strong>, leave it unchecked to keep your settings.</li>
+    <li>Confirm the installation and wait until it says it is done. Keep the device connected until then.</li>
+  </ol>
+
+  <esp-web-install-button manifest="manifest.json">
+    <span slot="unsupported" class="note" style="display: block">
+      This browser cannot install firmware. Use desktop Chrome or Edge, or follow the
+      <a href="https://github.com/takai/m5-weather-stick#installing-the-firmware">manual method in the README</a>.
+    </span>
+    <span slot="not-allowed" class="note" style="display: block">
+      Installing needs a secure connection. Open this page over https.
+    </span>
+  </esp-web-install-button>
+
+  <p>Then follow <a href="https://github.com/takai/m5-weather-stick#first-time-setup">First-time setup</a> in the README.</p>
+  <p>To update, run the installer again with <strong>Erase device</strong> unchecked. Your settings are kept.</p>
+
+  <footer>
+    Version {{VERSION}} ·
+    <a href="https://github.com/takai/m5-weather-stick/releases/tag/v{{VERSION}}">Release notes</a> ·
+    <a href="https://github.com/takai/m5-weather-stick#readme">README</a>
+  </footer>
+</body>
+</html>

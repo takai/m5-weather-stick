@@ -151,3 +151,53 @@ jobs:
             "${prerelease[@]}" \
             "dist/weather-stick-$VERSION.bin" \
             "dist/weather-stick-$VERSION.bin.sha256"
+
+  # Publishes the web installer (docs/web) with the image on GitHub Pages.
+  # Release assets cannot be fetched by the page (no CORS headers), so the
+  # image is served from the Pages site. Prereleases are not deployed: the
+  # page installs the latest stable release.
+  pages:
+    name: Deploy web installer
+    needs: [build, publish]
+    if: ${{ !contains(needs.build.outputs.version, '-') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # One deployment at a time across tags.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware
+          path: dist
+
+      - name: Verify checksum
+        working-directory: dist
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: sha256sum -c "weather-stick-$VERSION.bin.sha256"
+
+      - name: Build site
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: bash scripts/build-site.sh "$VERSION" "dist/weather-stick-$VERSION.bin" _site
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@v4
