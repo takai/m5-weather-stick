@@ -11,8 +11,9 @@ A compact, always-on weather display for the M5StickS3 that provides essential w
 - `tests/` — Host-side tests and fixtures.
 - `examples/` — Host-only tools; `screenshots.rs` renders the README screenshots into `docs/images/`.
 - `scripts/` — Helper scripts used by mise tasks and hk.
-- `.github/workflows/` — CI; runs `mise run lint`, `mise run test`, and `mise run build` on pushes to `main` and pull requests; `release.yml` publishes the firmware image on `v*` tags.
+- `.github/workflows/` — CI; runs `mise run lint`, `mise run test`, and `mise run build` on pushes to `main` and pull requests; `release.yml` publishes the firmware image on `v*` tags and deploys the web installer to GitHub Pages.
 - `docs/` — Project documentation. Keep relevant files up to date whenever system behavior changes.
+  - `docs/web/` — Web installer page and ESP Web Tools manifest template; `scripts/build-site.sh` builds the GitHub Pages site from them on release.
 
 ## Commands
 

@@ -15,7 +15,36 @@ Forecasts come from [Open-Meteo](https://open-meteo.com/) and refresh automatica
 
 ## Installing the firmware
 
-Ready-made firmware files are not published yet. To install Weather Stick, the firmware has to be built and copied to the device from a computer. Follow [Building from source](docs/development.md), or ask someone comfortable with developer tools to do it for you. You only need to do this once.
+### With the web installer
+
+You need a computer with desktop Chrome or Edge, and a USB-C cable that carries data (some cables only charge).
+
+1. Open the [Weather Stick installer](https://takai.github.io/m5-weather-stick/).
+2. Connect the M5StickS3 to your computer with the USB-C cable.
+3. Press **Install**, choose the device's serial port, and press **Connect**.
+4. Choose to install Weather Stick. When asked about **Erase device**, leave it unchecked to keep your settings.
+5. Confirm the installation and wait until it says it is done. Keep the device connected until then.
+
+Then continue with [First-time setup](#first-time-setup).
+
+### Manually
+
+Use this if your browser cannot run the web installer (Firefox, Safari, or a phone).
+
+1. Download `weather-stick-X.Y.Z.bin` from the [latest release](https://github.com/takai/m5-weather-stick/releases/latest).
+2. Connect the device and write the file at offset `0x0` with [espflash](https://github.com/esp-rs/espflash) or [esptool](https://github.com/espressif/esptool):
+
+   ```sh
+   espflash write-bin 0x0 weather-stick-X.Y.Z.bin
+   # or
+   esptool.py --chip esp32s3 write_flash 0x0 weather-stick-X.Y.Z.bin
+   ```
+
+To build the firmware yourself, see [Building from source](docs/development.md).
+
+### Updating
+
+Run the installer again with **Erase device** unchecked, or flash a newer release manually. Your settings are kept.
 
 ## First-time setup
 

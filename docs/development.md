@@ -60,6 +60,8 @@ The tag push runs `.github/workflows/release.yml`. It fails if the tag is not `v
 
 The image is also uploaded as the workflow artifact `firmware`. The device prints `Weather Stick X.Y.Z started` at boot.
 
+For stable versions (no `-` suffix), the release workflow then deploys the web installer to GitHub Pages (`https://takai.github.io/m5-weather-stick/`). `scripts/build-site.sh` builds it from `docs/web/` (`index.html` and the `manifest.json` template for [ESP Web Tools](https://esphome.github.io/esp-web-tools/), with `{{VERSION}}` replaced), the image copied as `weather-stick.bin`, and `docs/images/screen-daily.png`. The image is served from Pages because the page cannot fetch release assets (no CORS headers). The manifest sets `new_install_prompt_erase: true`: the firmware has no Improv Serial, so ESP Web Tools would otherwise erase the whole flash, NVS included, on every install; with it, the user gets an "Erase device" checkbox, unchecked by default. Pages must use the source "GitHub Actions", and the `github-pages` environment must allow deployments from `v*` tags.
+
 ## Flash layout
 
 `partitions.csv` is the partition table for the 8 MB flash, with NVS after the app ([architecture](architecture.md#flash-layout)). espflash gets it and `--flash-size 8mb` as explicit flags in `mise.toml` (`flash`) and `scripts/save-image.sh` (`image`, used by the release workflow); change all of them together. `cargo run` still uses espflash's default table; use `mise run flash` instead.
