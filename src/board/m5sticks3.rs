@@ -1,16 +1,18 @@
-//! M5StickS3 drivers: ST7789 display over SPI, LEDC backlight, and buttons.
-//! ESP-IDF only.
+//! M5StickS3 drivers: ST7789 display over SPI, LEDC backlight, buttons, and
+//! the M5PM1 PMIC over I2C. ESP-IDF only.
 //!
 //! Power: the firmware targets USB-powered, always-on operation. ESP-IDF
 //! power management and automatic light sleep stay disabled
-//! (`sdkconfig.defaults`), so the CPU and peripherals never sleep. The PMIC
-//! is left at its power-on defaults.
+//! (`sdkconfig.defaults`), so the CPU and peripherals never sleep. At boot
+//! the PMIC is configured to switch on the LCD power rail ([`super::pmic`]);
+//! its other settings stay at their power-on defaults.
 
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context};
-use esp_idf_hal::delay::Ets;
+use esp_idf_hal::delay::{Ets, FreeRtos, TickType};
 use esp_idf_hal::gpio::{AnyIOPin, Gpio21, Gpio45, IOPin, Input, Output, PinDriver, Pull};
+use esp_idf_hal::i2c::{I2cConfig, I2cDriver};
 use esp_idf_hal::ledc::config::TimerConfig;
 use esp_idf_hal::ledc::{LedcDriver, LedcTimerDriver, Resolution};
 use esp_idf_hal::modem::Modem;
@@ -25,6 +27,7 @@ use mipidsi::Builder;
 
 use super::backlight::Brightness;
 use super::button::{Button, ButtonEvent, Debouncer};
+use super::pmic::{self, PmicBus};
 
 /// Panel geometry in its native portrait orientation. The 135x240 panel
 /// sits at this offset in the ST7789's 240x320 frame memory.
@@ -41,6 +44,10 @@ const SPI_BAUDRATE_MHZ: u32 = 40;
 const SPI_BUFFER_SIZE: usize = 512;
 
 const BACKLIGHT_PWM_KHZ: u32 = 5;
+
+const PMIC_I2C_KHZ: u32 = 100;
+/// Per-transaction timeout on the internal I2C bus.
+const PMIC_I2C_TIMEOUT_MS: u64 = 10;
 
 /// ST7789 panel as an `embedded-graphics` `DrawTarget<Color = Rgb565>`.
 pub type Display = mipidsi::Display<
@@ -69,10 +76,24 @@ impl Board {
     /// called twice or if a driver fails to initialize.
     ///
     /// Pins: LCD MOSI G39, SCLK G40, CS G41, DC G45, RST G21, backlight G38;
-    /// buttons A G11, B G12 (active low).
+    /// buttons A G11, B G12 (active low); PMIC I2C SDA G47, SCL G48.
     pub fn take() -> anyhow::Result<Self> {
         let peripherals = Peripherals::take()?;
         let pins = peripherals.pins;
+
+        // The LCD rail is off after a full power loss; switch it on before
+        // the panel init. The I2C driver is released afterwards.
+        {
+            let i2c = I2cDriver::new(
+                peripherals.i2c1,
+                pins.gpio47,
+                pins.gpio48,
+                &I2cConfig::new().baudrate(PMIC_I2C_KHZ.kHz().into()),
+            )
+            .context("PMIC I2C bus")?;
+            pmic::power_on_lcd(&mut Pm1 { i2c }, || FreeRtos::delay_ms(pmic::READY_POLL_MS))
+                .context("PMIC init (LCD power)")?;
+        }
 
         // Backlight first, so it is off while the panel resets.
         let backlight_timer = LedcTimerDriver::new(
@@ -135,6 +156,25 @@ impl Board {
     /// first call.
     pub fn take_modem(&mut self) -> Option<Modem> {
         self.modem.take()
+    }
+}
+
+/// M5PM1 register access over I2C.
+struct Pm1<'d> {
+    i2c: I2cDriver<'d>,
+}
+
+impl PmicBus for Pm1<'_> {
+    type Error = esp_idf_hal::sys::EspError;
+
+    fn read(&mut self, reg: u8, buf: &mut [u8]) -> Result<(), Self::Error> {
+        let timeout = TickType::new_millis(PMIC_I2C_TIMEOUT_MS).ticks();
+        self.i2c.write_read(pmic::ADDRESS, &[reg], buf, timeout)
+    }
+
+    fn write(&mut self, reg: u8, value: u8) -> Result<(), Self::Error> {
+        let timeout = TickType::new_millis(PMIC_I2C_TIMEOUT_MS).ticks();
+        self.i2c.write(pmic::ADDRESS, &[reg, value], timeout)
     }
 }
 
